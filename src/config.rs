@@ -165,8 +165,8 @@ impl Default for Hub {
 /// O modo foco: quanto dura, e o que muda enquanto corre.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Focus { pub minutes: u32, /** a barra fica so com o essencial */ pub quiet: bool, /** toca um som no fim */ pub sound: bool }
-impl Default for Focus { fn default() -> Self { Focus { minutes: 25, quiet: true, sound: true } } }
+pub struct Focus { /** o tempo que falta aparece na capsula */ pub pill: bool, /** segura os avisos, daqui e do Windows, ate acabar */ pub mute: bool, /** foco e pausa se alternam sozinhos */ pub cycle: bool, /** os minutos da pausa */ pub pause: u32, /** quantas vezes o foco se repete */ pub rounds: u32, pub minutes: u32, /** a barra fica so com o essencial */ pub quiet: bool, /** toca um som no fim */ pub sound: bool }
+impl Default for Focus { fn default() -> Self { Focus { pill: true, mute: true, cycle: false, pause: 5, rounds: 4, minutes: 25, quiet: true, sound: true } } }
 /// O historico da area de transferencia. Desligado ate a pessoa querer.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -186,8 +186,16 @@ pub struct Notices { pub on: bool, /** Windows + Alt + N */ pub key: bool }
 impl Default for Notices { fn default() -> Self { Notices { on: false, key: true } } }
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Clips { pub on: bool, /** quantos guarda, fora os fixados */ pub max: u32, pub images: bool, /** ao escolher, ja cola */ pub paste: bool, /** Windows + Alt + V abre */ pub key: bool }
-impl Default for Clips { fn default() -> Self { Clips { on: false, max: 30, images: true, paste: true, key: true } } }
+pub struct Clips { pub on: bool, /** quantos guarda, fora os fixados */ pub max: u32, pub images: bool, /** ao escolher, ja cola */ pub paste: bool, /** Windows + Alt + V abre */ pub key: bool, /** os nao fixados tambem ficam depois de reiniciar, cifrados */ pub keep: bool, /** os nao fixados somem depois de tantos dias; 0: nunca */ pub days: u32 }
+impl Default for Clips { fn default() -> Self { Clips { on: false, max: 30, images: true, paste: true, key: true, keep: false, days: 7 } } }
+/// O que a barra faz com o mouse, alem do clique.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Handy { /** a roda em um app muda so o som dele */ pub wheel: bool, /** o botao direito no vazio da barra abre os ajustes rapidos, e nao o painel */ pub quick: bool, /** segurar um app em cima de outro junta os dois */ pub groups: bool, /** o aviso com o botao de desfazer */ pub undo: bool, /** o que os ajustes rapidos mostram, em ordem */ pub items: Vec<Quick>, /** o desenho do som de antes de desligar por eles */ pub wave: u8 }
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum Quick { Temas, Fundo, Widgets, Som, Foco, Copias, Captura, Lugar, Tamanho }
+pub const QUICKS: [(Quick, &str); 9] = [(Quick::Temas, "Temas"), (Quick::Fundo, "Fundo vivo"), (Quick::Widgets, "Widgets"), (Quick::Som, "Barra com som"), (Quick::Foco, "Modo foco"), (Quick::Copias, "Área de transferência"), (Quick::Captura, "Captura de tela"), (Quick::Lugar, "Lugar da barra"), (Quick::Tamanho, "Tamanho da barra")];
+impl Default for Handy { fn default() -> Self { use Quick::*; Handy { wheel: true, quick: true, groups: true, undo: true, items: vec![Temas, Fundo, Widgets, Som, Foco, Lugar, Tamanho], wave: 1 } } }
 /// Como a pessoa prefere ver os widgets da barra.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Way { Apart, Hub, Both }
@@ -235,11 +243,11 @@ impl Piece { pub fn size(&self) -> (f32, f32) { let (w, h) = self.kind.size(); (
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Desk { pub bar: Bar, /** monitores que fogem do padrao */ pub screens: Vec<Screen>, /** a barra de cada monitor ligado agora; None: sem barra */ #[serde(skip)] pub at: Vec<(isize, Option<Bar>)>, pub menu: Menu, pub peek: Peek, pub swap: Swap, pub osd: Osd, pub play: Play, pub wall: Wall, pub rec: Rec, pub hub: Hub, pub focus: Focus, pub clips: Clips, pub shots: Shots, /** o que entra no cartao do botao direito */ pub cards: Cards, pub notices: Notices, pub zones: crate::areas::Zones, /** busca a letra da musica na internet */ pub lyrics: bool, pub pieces_on: bool, pub locked: bool, pub snap: u32, pub city: String, pub pieces: Vec<Piece> }
+pub struct Desk { pub bar: Bar, /** monitores que fogem do padrao */ pub screens: Vec<Screen>, /** a barra de cada monitor ligado agora; None: sem barra */ #[serde(skip)] pub at: Vec<(isize, Option<Bar>)>, pub menu: Menu, pub peek: Peek, pub swap: Swap, pub osd: Osd, pub play: Play, pub wall: Wall, pub rec: Rec, pub hub: Hub, pub focus: Focus, pub clips: Clips, pub shots: Shots, /** o que entra no cartao do botao direito */ pub cards: Cards, pub handy: Handy, pub notices: Notices, pub zones: crate::areas::Zones, /** busca a letra da musica na internet */ pub lyrics: bool, pub pieces_on: bool, pub locked: bool, pub snap: u32, pub city: String, pub pieces: Vec<Piece> }
 impl Default for Desk {
     fn default() -> Self {
         let p = |id, kind| Piece { id, kind, ..Default::default() };
-        Desk { bar: Bar::default(), screens: Vec::new(), at: Vec::new(), menu: Menu::default(), peek: Peek::default(), swap: Swap::default(), osd: Osd::default(), play: Play::default(), wall: Wall::default(), rec: Rec::default(), hub: Hub::default(), focus: Focus::default(), clips: Clips::default(), shots: Shots::default(), cards: Cards::default(), notices: Notices::default(), zones: Default::default(), lyrics: false, pieces_on: false, locked: false, snap: 10, city: String::new(), pieces: vec![p(1, Kind::Relogio), p(2, Kind::Musica), p(3, Kind::Sistema)] }
+        Desk { bar: Bar::default(), screens: Vec::new(), at: Vec::new(), menu: Menu::default(), peek: Peek::default(), swap: Swap::default(), osd: Osd::default(), play: Play::default(), wall: Wall::default(), rec: Rec::default(), hub: Hub::default(), focus: Focus::default(), clips: Clips::default(), shots: Shots::default(), cards: Cards::default(), handy: Handy::default(), notices: Notices::default(), zones: Default::default(), lyrics: false, pieces_on: false, locked: false, snap: 10, city: String::new(), pieces: vec![p(1, Kind::Relogio), p(2, Kind::Musica), p(3, Kind::Sistema)] }
     }
 }
 impl Desk {
@@ -262,10 +270,14 @@ impl Desk {
     }
     pub fn peek_skin(&self) -> &Skin { if self.peek.same { &self.bar.skin } else { &self.peek.skin } }
 }
+/// Um grupo de apps da barra.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Group { pub id: u32, pub name: String, pub apps: Vec<String> }
 /// O que muda pelo mouse na tela: so o motor grava enquanto roda.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
-pub struct State { pub pos: BTreeMap<u32, (i32, i32)>, pub pins: Vec<String>, /** os fixados do Windows ja foram trazidos, ou a barra ja tinha os dela */ pub brought: bool, /** programas atras da seta da bandeja */ pub tucked: Vec<String>, /** fixados no menu Iniciar */ pub start: Vec<String>, /** quantas vezes cada app foi aberto por ele */ pub used: BTreeMap<String, u32>, /** monitores escurecidos por cima, pelo nome */ pub dim: BTreeMap<String, f32>, /** os atalhos da pessoa em cada app. Ficam so neste PC */ pub links: BTreeMap<String, Vec<Own>> }
+pub struct State { pub pos: BTreeMap<u32, (i32, i32)>, pub pins: Vec<String>, /** os fixados do Windows ja foram trazidos, ou a barra ja tinha os dela */ pub brought: bool, /** apps juntos em um icone so; o lugar de cada um e o `grupos::token` dele em `pins` */ pub groups: Vec<Group>, /** programas atras da seta da bandeja */ pub tucked: Vec<String>, /** fixados no menu Iniciar */ pub start: Vec<String>, /** quantas vezes cada app foi aberto por ele */ pub used: BTreeMap<String, u32>, /** monitores escurecidos por cima, pelo nome */ pub dim: BTreeMap<String, f32>, /** os atalhos da pessoa em cada app. Ficam so neste PC */ pub links: BTreeMap<String, Vec<Own>> }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]

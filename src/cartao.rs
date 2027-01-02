@@ -8,7 +8,7 @@ pub enum Do { Open, /** fixa ou desafixa */ Pin, Left, Right, /** fecha todas as
 pub enum Go { Task(Task), Url(String) }
 #[derive(Clone, PartialEq, Debug, Hash)]
 pub struct Card { pub app: App, /** o nome que a pessoa conhece */ pub name: String, pub wins: Vec<Win>, /** a janela em uso */ pub front: isize, /** o lugar entre os fixados, e quantos sao */ pub at: Option<(usize, usize)>, /** a primeira janela que aparece, com a lista rolada */ pub from: usize,
-    pub kind: Kind, pub flags: Cards, /** o que o app oferece */ pub tasks: Vec<Task>, pub own: Vec<Own>, /** para quem e a mensagem, como em `Do::Who` */ pub who: usize, /** o tocador esta com uma musica: tocando ou em pausa */ pub play: Option<bool> }
+    pub kind: Kind, pub flags: Cards, /** o que o app oferece */ pub tasks: Vec<Task>, pub own: Vec<Own>, /** para quem e a mensagem, como em `Do::Who` */ pub who: usize, /** o tocador esta com uma musica: tocando ou em pausa */ pub play: Option<bool>, /** esta em um grupo da barra */ pub grouped: bool }
 
 pub const WIDE: f32 = 290.0;
 /// Com mais janelas do que isto, a lista rola.
@@ -174,6 +174,7 @@ pub fn draw(p: &mut Pen, c: &Card, k: &Skin, v: &View, text: &Field, caret: Opti
             Line::Act(what) => {
                 let (icon, say, ink) = match what {
                     Do::Open => ("\u{E710}", if c.wins.is_empty() { tr("Abrir") } else { tr("Abrir nova janela") }, k.fg),
+                    Do::Pin if c.grouped => ("\u{E77A}", tr("Tirar do grupo"), k.fg),
                     Do::Pin if c.app.pinned => ("\u{E77A}", tr("Desafixar"), k.fg),
                     Do::Pin => ("\u{E718}", tr("Fixar na barra"), k.fg),
                     _ => ("\u{E711}", if c.wins.len() > 1 { tr("Fechar todas") } else { tr("Fechar") }, red),
@@ -193,7 +194,7 @@ pub fn draw(p: &mut Pen, c: &Card, k: &Skin, v: &View, text: &Field, caret: Opti
 pub fn sample(app: App, n: usize) -> Card {
     let wins: Vec<Win> = (0..n).map(|i| Win { h: i as isize + 1, title: format!("Receitas de bolo de cenoura com cobertura {}", i + 1), min: i == 1 }).collect();
     let at = app.pinned.then_some((1, 4));
-    Card { name: "Navegador".into(), app, wins, front: 1, at, from: 0, kind: Kind::Other, flags: Cards::default(), tasks: Vec::new(), own: Vec::new(), who: 0, play: None }
+    Card { name: "Navegador".into(), app, wins, front: 1, at, from: 0, kind: Kind::Other, flags: Cards::default(), tasks: Vec::new(), own: Vec::new(), who: 0, play: None, grouped: false }
 }
 
 #[cfg(test)]

@@ -215,7 +215,7 @@ mod sheet {
         for (o, n) in info.outs.iter_mut().zip(["Speakers", "Headphones"]) { o.name = n.into(); }
         let (apps, tray) = (&apps[..3], crate::bandeja::sample());
         let now = Now { year: 2026, month: 12, day: 28, week: 1, h: 10, m: 9, s: 36 };
-        let v = View { info: &info, now, apps, title: "", cursor: None, tray: &tray, more: Some(false), mon: 0, focus: None, rise: 1.0, hold: None };
+        let v = View { info: &info, now, apps, title: "", cursor: None, tray: &tray, more: Some(false), mon: 0, focus: None, plan: (false, 5), rise: 1.0, hold: None };
         let z = 2.0f32;
         let put = |page: &mut Page, g: &mut Offscreen, x: f32, y: f32, w: f32, h: f32, k: &Skin, f: &mut dyn FnMut(&mut Pen)| {
             let (wi, hi, px, py) = ((w * z).ceil() as u32, (h * z).ceil() as u32, (x * z) as u32, (y * z) as u32);
@@ -272,7 +272,7 @@ mod sheet {
             if loud { for _ in 0..90 { e.step([0.9, 0.8, 0.6, 0.7, 0.5, 0.4, 0.5, 0.3], 1.0 / 60.0); } }
             let what = [Show::Music, Show::File, Show::Volume, Show::Music][row as usize % 4];
             let (k, o) = (Skin::default(), crate::config::Osd::default());
-            let sign = Sign { what, mon: 0, born: t, last: t, pill: true };
+            let sign = Sign { what, mon: 0, born: t, last: t, pill: true, x: None };
             for (n, ms) in times.into_iter().enumerate() {
                 let (grow, seen) = sign.birth(2.0, t + step(ms)).unwrap();
                 let z = sinal::size(what, false, true);
@@ -283,7 +283,7 @@ mod sheet {
                 let (x, y) = (n as u32 * w, row * (h + 8));
                 page.lay(x, y, w, &v);
                 let (cw, ch) = (z.0 as u32, z.1 as u32);
-                let v: Vec<u8> = g.content(cw, ch, 1.0, |p| { sinal::draw(p, &o, &k, what, &info, true); }).unwrap().into_iter().map(|c| (c as f32 * seen) as u8).collect();
+                let v: Vec<u8> = g.content(cw, ch, 1.0, |p| { sinal::draw(p, &o, &k, what, &info, true, &Default::default()); }).unwrap().into_iter().map(|c| (c as f32 * seen) as u8).collect();
                 page.lay(x + (w - cw) / 2, y + if top { onda::GAP as u32 } else { h - ch - onda::GAP as u32 }, cw, &v);
             }
         }
@@ -313,6 +313,63 @@ mod sheet {
         }
         page.save("capsula-barra.ppm");
     }
+    /// Os ajustes rapidos, a pastinha, o app na mao e os avisos novos, no vidro escuro e no claro.
+    #[test]
+    fn novas_da_barra() {
+        use crate::{config::{Desk, Group, Osd}, desenho::{App, Hit}, grupos, rapido, sinal::{self, More, Show}};
+        unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
+        let mut g = Offscreen::new().unwrap();
+        let (mut info, mut apps) = desenho::sample();
+        info.turned = Some(std::sync::Arc::new(crate::dados::Turned { n: 1, target: apps[0].target.clone(), voice: crate::som::Voice { id: 9, name: "Spotify".into(), volume: 0.55, ..Default::default() } }));
+        let now = Now { year: 2026, month: 12, day: 28, week: 1, h: 10, m: 9, s: 36 };
+        let inside: Vec<(App, String)> = apps.iter().map(|a| (a.clone(), a.name.clone())).collect();
+        let group = Group { id: 1, name: "Trabalho".into(), apps: apps.iter().map(|a| a.target.clone()).collect() };
+        apps.insert(1, App { key: grupos::token(1), target: grupos::token(1), name: group.name.clone(), windows: 2, front: false, pinned: true, tiles: group.apps.iter().take(4).cloned().collect() });
+        let flat: Vec<f32> = (0..apps.len()).map(|i| i as f32).collect();
+        let shown = |rest| crate::foco::Shown { left: 754, part: 0.5, paused: false, done: false, rest };
+        let mut page = Page::new(1900, 1500);
+        for (row, light) in [false, true].into_iter().enumerate() {
+            let mut k = Skin::default();
+            if light { (k.bg, k.fg, k.bg_opacity) = ([240, 242, 248], [24, 26, 34], 0.85); }
+            let d = Desk::default();
+            let b = Bar { left: vec![Module::Apps], center: vec![], right: vec![Module::Relogio], ..Default::default() };
+            let v = View { info: &info, now, apps: &apps, title: "", cursor: Some((60.0, 70.0)), tray: &[], more: None, mon: 0, focus: Some(shown(false)), plan: (true, 5), rise: 1.0, hold: Some((3, &flat, false, Some(1))) };
+            let y0 = 40 + row as u32 * 740;
+            let mut put = |x: u32, y: u32, (w, h): (f32, f32), g: &mut Offscreen, f: &mut dyn FnMut(&mut Pen)| {
+                let (wi, hi) = (w.ceil() as u32, h.ceil() as u32);
+                let c = g.content(wi, hi, 1.0, |p| f(p)).unwrap();
+                assert!(c.chunks(4).any(|p| p[3] > 200), "o conteudo aparece");
+                page.lay(x, y0 + y, wi, &c);
+                let o = params(&k.overlay(), [40.0, 40.0, w, h], 0.0, 1.0, 2.4, None, 1.0);
+                page.lay(x - 40, y0 + y - 40, wi + 80, &g.render(wi + 80, hi + 80, &o).unwrap());
+            };
+            let check = |hits: &desenho::Hits, s: (f32, f32)| for (i, a) in hits.iter().enumerate() {
+                assert!(a.0.x >= 0.0 && a.0.x + a.0.w <= s.0 + 0.1 && a.0.y >= 0.0 && a.0.y + a.0.h <= s.1 + 0.1, "{a:?} {s:?}");
+                for c in &hits[i + 1..] { assert!(a.0.x + a.0.w <= c.0.x + 0.1 || c.0.x + c.0.w <= a.0.x + 0.1 || a.0.y + a.0.h <= c.0.y + 0.1 || c.0.y + c.0.h <= a.0.y + 0.1, "{a:?} {c:?}"); }
+            };
+            put(40, 640, (560.0, b.height), &mut g, &mut |p| { desenho::bar(p, &b, 560.0, &v); });
+            put(660, 620, desenho::hand_size(b.icon), &mut g, &mut |p| { desenho::hand(p, &inside[0].0, b.icon, false, "Juntar", &k); });
+            let mut name = crate::campo::Field::default();
+            name.put(&group.name);
+            for (n, edit) in [false, true].into_iter().enumerate() {
+                let (s, mut hits) = (grupos::size(inside.len(), edit), Vec::new());
+                put(40 + n as u32 * 420, 0, s, &mut g, &mut |p| hits = grupos::draw(p, &k, &v, &group, &inside, edit.then_some((&name, true))));
+                check(&hits, s);
+                assert_eq!(hits.iter().filter(|h| matches!(h.1, Hit::App(_))).count(), inside.len());
+            }
+            let look = rapido::Look { themes: crate::tema::READY.iter().filter_map(|r| crate::tema::ready(r.0).map(|t| rapido::Swatch { name: r.0.into(), tones: (t.accent, t.style.colors[3]) })).collect(), worn: Some(1), from: 0 };
+            let (s, mut hits) = (rapido::size(&d), Vec::new());
+            put(900, 0, s, &mut g, &mut |p| hits = rapido::draw(p, &d, &k, &v, &look, None));
+            check(&hits, s);
+            let more = |say, rest, over: bool| More { focus: Some(shown(rest)), say, left: 0.6, cursor: over.then_some((120.0, 20.0)) };
+            for (n, (w, pill, m)) in [(Show::App, false, more(("Spotify", ""), false, false)), (Show::Focus(0), true, more(("", ""), false, false)), (Show::Focus(10), true, more(("", ""), false, true)), (Show::Focus(0), true, more(("", ""), true, false)), (Show::Phase, true, more(("Foco concluído", "25 minutos · 3 avisos guardados"), false, false)), (Show::Undo, true, more(("App desafixado", ""), false, false)), (Show::Undo, false, more(("Grupo desfeito", ""), false, true))].into_iter().enumerate() {
+                let o = Osd::default();
+                let s = sinal::size(w, o.tall, pill);
+                put(1300, n as u32 * 95, s, &mut g, &mut |p| { sinal::draw(p, &o, &k, w, &info, pill, &m); });
+            }
+        }
+        page.save("barra-nova.ppm");
+    }
     #[test]
     fn barra_e_widgets() {
         unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED); }
@@ -320,7 +377,7 @@ mod sheet {
         let (info, apps) = desenho::sample();
         let tray = crate::bandeja::sample();
         let now = Now { year: 2026, month: 12, day: 28, week: 1, h: 10, m: 9, s: 36 };
-        let v = View { info: &info, now, apps: &apps, title: "Uma janela com um título bem comprido que precisa ser cortado", cursor: Some((800.0, 20.0)), tray: &tray, more: Some(false), mon: 0, focus: Some(crate::foco::Shown { left: 754, part: 0.5, paused: false, done: false }), rise: 1.0, hold: None };
+        let v = View { info: &info, now, apps: &apps, title: "Uma janela com um título bem comprido que precisa ser cortado", cursor: Some((800.0, 20.0)), tray: &tray, more: Some(false), mon: 0, focus: Some(crate::foco::Shown { left: 754, part: 0.5, paused: false, done: false, rest: false }), plan: (true, 5), rise: 1.0, hold: None };
         let mut page = Page::new(1600, 1300);
         let put = |page: &mut Page, g: &mut Offscreen, x: u32, y: u32, w: f32, h: f32, k: &Skin, f: &mut dyn FnMut(&mut Pen)| {
             let (wi, hi) = (w.ceil() as u32, h.ceil() as u32);
@@ -358,11 +415,11 @@ mod sheet {
         let info = crate::dados::Info { tray: (18, 18.0), clips: Some(std::sync::Arc::new(crate::copias::sample())), ..info.clone() };
         let many: Vec<_> = (0..18).map(|n| { let mut i = tray[n as usize % 4].clone(); i.id = n + 1; i }).collect();
         let v = View { info: &info, tray: &many, ..v };
-        let mut page = Page::new(3460, 600);
+        let mut page = Page::new(4040, 600);
         for (n, t) in [desenho::Tab::System, desenho::Tab::Calendar, desenho::Tab::Volume, desenho::Tab::Light, desenho::Tab::Focus, desenho::Tab::Links, desenho::Tab::Clips, desenho::Tab::Notices, desenho::Tab::Tray].into_iter().enumerate() {
             let (s, k) = (desenho::detail_size(t, &info), Skin::default());
             let mut hits = Vec::new();
-            put(&mut page, &mut g, 40 + n as u32 * 365, 40, s.0, s.1, &k, &mut |p| hits = desenho::detail(p, t, &k, &View { cursor: None, ..v }, n as i32, None, false, &crate::copias::Look { sel: 1, caret: true, ..Default::default() }));
+            put(&mut page, &mut g, 40 + n as u32 * 440, 40, s.0, s.1, &k, &mut |p| hits = desenho::detail(p, t, &k, &View { cursor: None, ..v }, n as i32, None, false, &crate::copias::Look { sel: 1, caret: true, ..Default::default() }));
             for (i, a) in hits.iter().enumerate() { assert!(a.0.x >= 0.0 && a.0.x + a.0.w <= s.0 && a.0.y + a.0.h <= s.1); for c in &hits[i + 1..] { assert!(a.0.x + a.0.w <= c.0.x || c.0.x + c.0.w <= a.0.x || a.0.y + a.0.h <= c.0.y || c.0.y + c.0.h <= a.0.y || matches!((&a.1, &c.1), (desenho::Hit::ClipPin(_) | desenho::Hit::ClipDrop(_), desenho::Hit::Clip(_)) | (desenho::Hit::Notice(_), desenho::Hit::Run(_))), "{a:?} {c:?}"); } }
         }
         page.save("cartoes.ppm");

@@ -2,7 +2,7 @@
 use crate::desenho::App;
 
 #[derive(Clone, Copy, PartialEq, Debug, Hash)]
-pub enum Act { /** so muda de lugar */ Move, Pin, Unpin, /** solto fora da barra sem estar fixado: volta */ Back }
+pub enum Act { /** so muda de lugar */ Move, Pin, Unpin, /** solto fora da barra sem estar fixado: volta */ Back, /** em cima de outro app: os dois viram um grupo */ Join }
 /// O lugar em que o app cairia agora, contado sem ele, e o que aconteceria.
 #[derive(Clone, Copy, PartialEq, Debug, Hash)]
 pub struct Aim { pub slot: usize, pub act: Act }
@@ -31,6 +31,17 @@ pub fn seats(n: usize, held: usize, a: Aim) -> Vec<f32> {
         if gone { j as f32 + 0.5 } else { (j + (j >= a.slot) as usize) as f32 }
     }).collect()
 }
+/// O quanto da casa, no meio dela, conta como em cima do app.
+const SIDE: f32 = 0.28;
+/// Com os grupos ligados, os outros so abrem espaco depois de o mouse passar do meio deles: senao fugiriam de quem quer juntar.
+/// `x`: o mouse, em casas. Devolve o app que esta ali parado, e se o mouse esta no meio dele. None: vale a conta de sempre.
+pub fn over(n: usize, held: usize, was: Aim, x: f32) -> Option<(usize, bool)> {
+    if matches!(was.act, Act::Unpin | Act::Back) || x < 0.0 || x >= n as f32 { return None; }
+    let (c, f) = (x.floor(), x.fract());
+    let i = seats(n, held, was).iter().position(|s| *s == c).filter(|i| *i != held)?;
+    let past = if c > was.slot as f32 { f > 1.0 - SIDE } else { f < SIDE };
+    (!past).then_some((i, (SIDE..=1.0 - SIDE).contains(&f)))
+}
 /// Soltou: arruma os apps da barra e a lista dos fixados. Devolve se os fixados mudaram.
 pub fn settle(apps: &mut Vec<App>, pins: &mut Vec<String>, held: usize, a: Aim) -> bool {
     if held >= apps.len() || a.act == Act::Back { return false; }
@@ -57,7 +68,7 @@ pub fn unpin(pins: &mut Vec<String>, target: &str) { pins.retain(|p| !same(p, ta
 mod tests {
     use super::*;
     /// Maiusculas: fixado; `*`: aberto.
-    fn bar(s: &str) -> Vec<App> { s.split(' ').map(|t| { let n = t.trim_end_matches('*'); App { key: n.to_lowercase(), target: n.into(), name: n.into(), windows: t.ends_with('*') as usize, front: false, pinned: n.chars().all(char::is_uppercase) } }).collect() }
+    fn bar(s: &str) -> Vec<App> { s.split(' ').map(|t| { let n = t.trim_end_matches('*'); App { key: n.to_lowercase(), target: n.into(), name: n.into(), windows: t.ends_with('*') as usize, front: false, pinned: n.chars().all(char::is_uppercase), tiles: Vec::new() } }).collect() }
     fn go(s: &str, held: usize, slot: usize, out: bool) -> (String, String, bool) {
         let mut v = bar(s);
         let mut pins: Vec<String> = v.iter().filter(|a| a.pinned).map(|a| a.target.clone()).collect();
@@ -89,6 +100,15 @@ mod tests {
         assert_eq!(seats(4, 2, aim(&v, 2, 0, false)), [1.0, 2.0, 0.0, 3.0]);
         assert_eq!(seats(4, 2, aim(&v, 2, 0, true))[..2], [0.5, 1.5]);
         assert_eq!((slot(-50.0, 100.0, 40.0, 4), slot(141.0, 100.0, 40.0, 4), slot(999.0, 100.0, 40.0, 4), slot(5.0, 0.0, 40.0, 0)), (0, 1, 3, 0));
+    }
+    #[test]
+    fn so_foge_depois_do_meio() {
+        let was = Aim { slot: 0, act: Act::Move };
+        assert_eq!([0.9, 1.1, 1.5, 1.9].map(|x| over(4, 0, was, x)), [None, Some((1, false)), Some((1, true)), None]);
+        // Voltando pelo outro lado, e a beirada esquerda que conta.
+        let was = Aim { slot: 2, act: Act::Join };
+        assert_eq!([1.9, 1.5, 1.1].map(|x| over(4, 0, was, x)), [Some((2, false)), Some((2, true)), None]);
+        assert_eq!((over(4, 0, was, -1.0), over(4, 0, was, 4.0), over(4, 0, Aim { slot: 1, act: Act::Back }, 2.5)), (None, None, None));
     }
     #[test]
     fn a_lista_do_painel() {

@@ -32,6 +32,7 @@ impl App {
 
         tick(ui, &mut self.cfg.week.on, tr("Contar as músicas e o tempo dos apps"));
         ui.weak(tr("Tudo é contado e guardado só neste PC. Nada é enviado, e só ficam as últimas cinco semanas."));
+        ui.weak(tr("Música no navegador só conta quando ele informa o disco. Os apps de música contam sempre."));
         let from = semana::monday(today) - 7 * v.back as i64;
         let real = semana::poster(&v.book, from, &self.cfg.week);
         let fake = real.is_none();

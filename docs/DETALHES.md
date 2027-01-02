@@ -25,6 +25,12 @@ Mod em Rust que dá um visual de vidro ao WinRust, criado do zero, sem usar os a
 - **Cartão da semana** (desligado de fábrica): as músicas mais ouvidas, os apps mais usados, o tempo no PC e um perfil por regras fixas, em uma imagem de 1080 x 1920 em 4 cores. Conta e guarda só no PC (`semana.json`, últimas cinco semanas), com botão de apagar tudo e lista de apps que ficam de fora
 - **Fundo vivo**: sete papéis de parede que se mexem, nas cores do tema ou da capa, em dois estilos. "Só o fundo" mostra a música em um tocador simples, se você quiser; o palco da música mostra o nome em 3D, artista e álbum girando em volta, um cartão de vidro com botões e o relógio. O videoclipe do Spotify pode tocar por trás, ao vivo, quando a música tem vídeo. O nome em destaque pode ser um texto seu, sempre ou só quando nada toca. Vem desligado
 - **Modo jogo e economia na bateria** (desligados de fábrica, em Início): com um jogo aberto em qualquer monitor, ou fora da tomada, o fundo vivo, o movimento dos efeitos e a escuta do som param, e tudo volta sozinho depois. Você escolhe o que parar, o limite de quadros por segundo, a carga em que a economia começa e os programas que contam ou nunca contam como jogo. Com o fundo parado, o relógio e a música nova ainda aparecem nele, mas os botões do palco só respondem quando ele volta
+- **Ajustes rápidos**: o botão direito em uma parte vazia da barra abre um cartão com temas, fundo vivo, widgets, som, foco, lugar e tamanho da barra. Você escolhe os botões e a ordem; desligado, o clique abre o painel
+- **Som de cada app**: a roda do mouse no ícone de um app muda só o som dele
+- **Grupos de apps**: segurar um app em cima de outro junta os dois em um ícone. O grupo tem nome, "Abrir todos", e um app sai quando é puxado para fora do cartão
+- **Foco na barra recolhida**: o tempo que falta, com pausar, somar 5 minutos e parar. Os avisos esperam até o fim (também os do Windows, pelo Não incomodar), e foco e pausa podem se alternar sozinhos
+- **Cópias**: filtros por tipo, guardar ao reiniciar (cifrado, só no PC; desligado de fábrica) e apagar sozinho depois de alguns dias o que não foi fixado
+- **Desfazer**: um botão por 5 segundos na barra depois de desafixar um app, desfazer um grupo ou apagar uma cópia
 - **Organizar janelas**: áreas desenhadas por você (arrastar com Shift, ou Win+Alt+1 a 9) e arranjos guardados. Vem desligado
 - **Letra da música**: no widget ou na barra. Vem desligada
 - **Notificações** (Win+Alt+N): os avisos dos programas em um cartão. Vêm desligadas

@@ -506,6 +506,27 @@ impl App {
         if was != (a.on, a.day.clone(), a.night.clone(), a.from, a.to) { a.now = None; }
         ui.weak(tr("Se você mudar algo à mão, a mudança fica até a próxima virada. O terminal não troca sozinho."));
     }
+    /// Os ajustes rapidos da barra e o botao de desfazer.
+    fn handy_ui(&mut self, ui: &mut Ui) {
+        let h = &mut self.cfg.desk.handy;
+        tick(ui, &mut h.undo, tr("Mostrar o botão Desfazer")).on_hover_text(tr("Aparece por 5 segundos ao desafixar um app, desfazer um grupo ou apagar uma cópia."));
+        tick(ui, &mut h.quick, tr("Ajustes rápidos no botão direito da barra")).on_hover_text(tr("Clique com o botão direito em uma parte vazia da barra. Desligado, abre este painel."));
+        if !h.quick { return; }
+        ui.label(tr("O que aparece nos ajustes rápidos"));
+        let (mut act, count) = (None, h.items.len());
+        for (i, q) in h.items.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if ui.add_enabled(i > 0, egui::Button::new("⏶")).on_hover_text(tr("Antes")).clicked() { act = Some((i, 0)); }
+                if ui.add_enabled(i + 1 < count, egui::Button::new("⏷")).on_hover_text(tr("Depois")).clicked() { act = Some((i, 1)); }
+                if ui.button("✖").on_hover_text(tr("Tirar")).clicked() { act = Some((i, 2)); }
+                ui.label(QUICKS.iter().find(|x| x.0 == *q).map_or("", |x| tr(x.1)));
+            });
+        }
+        match act { Some((i, 0)) => h.items.swap(i, i - 1), Some((i, 1)) => h.items.swap(i, i + 1), Some((i, _)) => { h.items.remove(i); } None => {} }
+        let left: Vec<_> = QUICKS.iter().filter(|q| !h.items.contains(&q.0)).collect();
+        if !left.is_empty() { egui::ComboBox::from_id_salt("rapido").width(200.0).selected_text(tr("Incluir")).show_ui(ui, |ui| for q in left { if ui.selectable_label(false, tr(q.1)).clicked() { h.items.push(q.0); } }); }
+    }
     fn hub(&mut self, ui: &mut Ui) {
         let d = &mut self.cfg.desk;
         ui.label(tr("Um ícone na barra abre todos os widgets juntos, em blocos de vidro."));
@@ -560,14 +581,25 @@ impl App {
             ui.add(Slider::new(&mut f.minutes, 1..=180).suffix(" min").text(tr("Duração")));
             tick(ui, &mut f.quiet, tr("Barra discreta enquanto o tempo corre"));
             tick(ui, &mut f.sound, tr("Tocar um som no fim"));
+            tick(ui, &mut f.pill, tr("Mostrar o tempo na barra recolhida")).on_hover_text(tr("Com o mouse em cima, aparecem os botões de pausar, somar 5 minutos e parar."));
+            tick(ui, &mut f.mute, tr("Guardar os avisos até o foco acabar")).on_hover_text(tr("Liga também o Não incomodar do Windows, e volta ao que estava no fim."));
+            tick(ui, &mut f.cycle, tr("Alternar foco e pausa sozinho"));
+            ui.add_enabled_ui(f.cycle, |ui| {
+                ui.add(Slider::new(&mut f.pause, 1..=60).suffix(" min").text(tr("Duração da pausa")));
+                ui.add(Slider::new(&mut f.rounds, 1..=12).text(tr("Quantas vezes focar")));
+            });
         });
         let c = &mut d.clips;
         section(ui, tr("Área de transferência"), true, |ui| {
-            ui.label(tr("Guarda na memória os últimos textos e imagens copiados, só neste PC. Só o que você fixar fica depois de reiniciar, cifrado para o seu usuário. O que os gerenciadores de senha marcam como privado fica de fora."));
+            ui.label(tr("Guarda os últimos textos e imagens copiados, só neste PC. O que fica depois de reiniciar é cifrado para o seu usuário. O que os gerenciadores de senha marcam como privado fica de fora."));
             tick(ui, &mut c.on, RichText::new(tr("Ligar o histórico")).strong());
             ui.add_enabled_ui(c.on, |ui| {
                 ui.add(Slider::new(&mut c.max, 5..=100).text(tr("Quantos guardar, fora os fixados")));
                 tick(ui, &mut c.images, tr("Guardar imagens também"));
+                tick(ui, &mut c.keep, tr("Guardar também ao reiniciar")).on_hover_text(tr("Desligado, só o que você fixar continua depois de reiniciar."));
+                let r = ui.add(Slider::new(&mut c.days, 0..=90).custom_formatter(|v, _| match v as u32 { 0 => tr("nunca").into(), 1 => tr("1 dia").into(), n => with("{} dias", &n.to_string()) }).text(tr("Apagar depois de")));
+                painel::mark(ui, r.rect, tr("Apagar depois de"));
+                r.on_hover_text(tr("Vale para as cópias que você não fixou."));
                 tick(ui, &mut c.paste, tr("Colar direto ao escolher"));
                 tick(ui, &mut c.key, tr("Abrir com Windows + Alt + V"));
             });
@@ -1134,7 +1166,7 @@ impl App {
         if self.wait(ui) { return; }
         let Some(art) = self.art.get_or_insert_with(|| Offscreen::new().ok()) else { return };
         let (d, ppp, p) = (&self.cfg.desk, ui.ctx().pixels_per_point(), ui.painter_at(r));
-        let mut v = View { info: &self.sample.0, now: dados::now(), apps: &self.sample.1, title: tr("Título da janela"), cursor: None, tray: &self.tray, more: None, mon: 0, focus: None, rise: 1.0, hold: None };
+        let mut v = View { info: &self.sample.0, now: dados::now(), apps: &self.sample.1, title: tr("Título da janela"), cursor: None, tray: &self.tray, more: None, mon: 0, focus: None, plan: (false, 5), rise: 1.0, hold: None };
         let bar = self.page == Page::NewBar;
         let start = self.page == Page::Menu;
         let hub = matches!(self.page, Page::Hub | Page::Themes);
@@ -1168,7 +1200,7 @@ impl App {
             p.image(slot.as_ref().unwrap().id(), at, whole, Color32::WHITE);
         };
         let piece = d.pieces.get(self.piece);
-        if let Ok(rgba) = art.content(w, h, k * ppp, |pen| { if let Some((t, s)) = &list { crate::troca::draw(pen, &d.swap, skin, *s, t, v.cursor); } else if let Some(w) = sign { crate::sinal::draw(pen, &d.osd, skin, w, v.info, false); } else if play { crate::musica::card(pen, skin, &v, None); } else if hub { crate::central::draw(pen, &d.hub, &Skin { radius: skin.radius.max(if d.hub.same { 28.0 } else { 0.0 }), ..skin.clone() }, &v, d.bar.h12, None, &crate::central::places(&d.hub, v.info).0, None, false); } else if start { desenho::menu(pen, &d.menu, size, &desenho::MenuView { grip: false, mark: 0..0, shift: 0.0, all: Some(&self.start.0), state: &self.start.1, query: "", found: &Default::default(), only: Default::default(), sure: None, sel: usize::MAX, scroll: 0.0, armed: None, caret: false, user: tr("Sua conta"), cursor: v.cursor }); } else if bar { desenho::bar(pen, &d.bar, size.0, &v); } else if let Some(x) = piece { desenho::piece(pen, x, &v); } }) { put(ui.ctx(), &mut self.inside, "conteudo", (w, h), body, &rgba); }
+        if let Ok(rgba) = art.content(w, h, k * ppp, |pen| { if let Some((t, s)) = &list { crate::troca::draw(pen, &d.swap, skin, *s, t, v.cursor); } else if let Some(w) = sign { crate::sinal::draw(pen, &d.osd, skin, w, v.info, false, &Default::default()); } else if play { crate::musica::card(pen, skin, &v, None); } else if hub { crate::central::draw(pen, &d.hub, &Skin { radius: skin.radius.max(if d.hub.same { 28.0 } else { 0.0 }), ..skin.clone() }, &v, d.bar.h12, None, &crate::central::places(&d.hub, v.info).0, None, false); } else if start { desenho::menu(pen, &d.menu, size, &desenho::MenuView { grip: false, mark: 0..0, shift: 0.0, all: Some(&self.start.0), state: &self.start.1, query: "", found: &Default::default(), only: Default::default(), sure: None, sel: usize::MAX, scroll: 0.0, armed: None, caret: false, user: tr("Sua conta"), cursor: v.cursor }); } else if bar { desenho::bar(pen, &d.bar, size.0, &v); } else if let Some(x) = piece { desenho::piece(pen, x, &v); } }) { put(ui.ctx(), &mut self.inside, "conteudo", (w, h), body, &rgba); }
         let (w, h) = (((r.width() * ppp) as u32).max(1), ((r.height() * ppp) as u32).max(1));
         let b = body.translate(-r.min.to_vec2());
         let cur = resp.hover_pos().map(|c| ((c.x - r.left()) * ppp, (c.y - r.top()) * ppp));
@@ -1707,7 +1739,7 @@ mod tests {
         look(&ctx);
         for _ in 0..5 { step(&mut a, &ctx, vec![]); }
         for (n, p) in [("Temas", Page::Themes), ("Menu Iniciar", Page::Menu), ("Bordas vivas", Page::Active), ("Por aplicativo", Page::Apps), ("Terminal", Page::Terminal), ("Perfis do terminal", Page::TermProfiles), ("Ajuda e atualizações", Page::Help), ("Barra nova", Page::NewBar)] { click(&mut a, &ctx, n); assert_eq!(a.page, p, "{n}"); step(&mut a, &ctx, vec![]); }
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new("altura"), 1300.0f32));
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("altura"), 1700.0f32));
         // Arrastar: o titulo da janela sai da esquerda e entra no centro, depois dos apps.
         let point = |a: &mut App, m: Module| find(&step(a, &ctx, vec![]), painel::tests::name(m)).unwrap();
         let (from, to) = (point(&mut a, Module::Titulo), point(&mut a, Module::Apps) + egui::vec2(0.0, 40.0));

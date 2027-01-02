@@ -50,7 +50,9 @@ fn home_of(p: Page) -> &'static Item { all().find(|i| i.page == p || i.also.iter
 pub const TABS: [&str; 6] = ["Itens", "Tamanho e lugar", "Vidro e cores", "Miniaturas", "Monitores", "Apps"];
 
 /// O que a busca acha: pagina, aba, secao e ajuste. Sem o ajuste, a secao.
-const FINDS: [(Page, u8, &str, &str); 100] = [
+const FINDS: [(Page, u8, &str, &str); 109] = [
+    (Page::NewBar, 5, "", "Juntar apps em grupos"), (Page::NewBar, 5, "", "Mudar o som de cada app com a roda do mouse"), (Page::NewBar, 0, "", "Ajustes rápidos no botão direito da barra"), (Page::NewBar, 0, "", "Mostrar o botão Desfazer"),
+    (Page::Hub, 0, "Modo foco", "Mostrar o tempo na barra recolhida"), (Page::Hub, 0, "Modo foco", "Guardar os avisos até o foco acabar"), (Page::Hub, 0, "Modo foco", "Alternar foco e pausa sozinho"), (Page::Hub, 0, "Área de transferência", "Guardar também ao reiniciar"), (Page::Hub, 0, "Área de transferência", "Apagar depois de"),
     (Page::NewBar, 5, "", "Arrastar os apps direto na barra"), (Page::NewBar, 5, "", "Cartão de vidro no botão direito dos apps"), (Page::NewBar, 5, "", "Atalhos que o app oferece"), (Page::NewBar, 5, "", "Botões de música no Spotify"), (Page::NewBar, 5, "", "Meus atalhos e mensagem rápida"),
     (Page::Home, 0, "Desempenho", "Pausar no monitor com jogo ou vídeo em tela cheia"), (Page::Home, 0, "Desempenho", ""), (Page::Home, 0, "Modo jogo e bateria", "Modo jogo: poupar com um jogo aberto"), (Page::Home, 0, "Modo jogo e bateria", "Poupar na bateria"), (Page::Home, 0, "Pulsar com o som", "Pulsar com o som do PC"), (Page::Home, 0, "Estilos", ""),
     (Page::Themes, 0, "", "Trocar sozinho de dia e de noite"), (Page::Themes, 0, "", "Trocar também as cores do terminal"),
@@ -224,7 +226,9 @@ pub fn chip(ui: &mut Ui, r: Rect, icon: Option<(&str, Tint)>, name: &str, about:
     px::card(ui.painter(), r, f, resp.hovered() || resp.has_focus());
     let left = if let Some((g, c)) = icon { px::tile(ui.painter(), g, c, Rect::from_min_size(egui::pos2(r.left() + 12.0, r.center().y - 18.0), egui::vec2(36.0, 36.0))); 58.0 } else { 14.0 };
     let wide = r.width() - left - 55.0;
-    px::cut(ui.painter(), egui::pos2(r.left() + left, r.center().y - 9.0), name, px::bold(13.5), px::INK, wide);
+    // Um nome comprido encolhe um pouco antes de ganhar reticencias.
+    let need = ui.painter().layout_no_wrap(name.into(), px::bold(13.5), px::INK).size().x;
+    px::cut(ui.painter(), egui::pos2(r.left() + left, r.center().y - 9.0), name, px::bold((13.5 * (wide - 1.0) / need).clamp(11.0, 13.5)), px::INK, wide);
     px::cut(ui.painter(), egui::pos2(r.left() + left, r.center().y + 10.0), about, px::font(11.5), px::SOFT, wide);
     px::switch(ui, egui::pos2(r.right() - 32.0, r.center().y), resp.id.with(2), on);
     mark(ui, r, name);
@@ -384,6 +388,7 @@ impl App {
             .on_hover_text(tr("A janela usa a tela toda. Deixe o mouse parado na cápsula para abrir a barra; ela se recolhe quando o mouse sai ou quando você digita."));
         if chip(ui, half(1.0), None, tr("Mostrar em todos os monitores"), tr("Ou escolha em Monitores"), &mut b.all_monitors).clicked() { self.fresh.tab = 4; }
         if self.cfg.desk.bar.pill { pick(ui, &mut self.cfg.desk.bar.wave, tr("Recolhida, reagir ao som"), &WAVES); }
+        self.handy_ui(ui);
         self.bar_reset(ui);
         ui.weak(tr("Clique em um app para abrir ou minimizar, com o botão direito para fixar ou fechar. A roda do mouse muda o volume. Clique no uso do PC, na data, no volume, no clima ou na música para ver mais."));
         ui.weak(tr("Bandeja: o botão da barra abre os ícones dos programas, e um clique fora fecha. Os cliques neles vão para o programa."));

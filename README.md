@@ -69,6 +69,9 @@ Ten built-in themes. You can also save your own, make one from the colors of an 
 - Animated borders and light around windows
 - Window thumbnails, Alt + Tab and window layouts
 - Screenshots, text recognition and screen recording to video or GIF
+- Quick settings on a right-click on the bar, with the buttons you choose
+- App groups, and the mouse wheel over an app to change only its sound
+- Focus timer on the folded bar, which holds notifications until it ends
 - Clipboard history, notifications and on-screen volume, brightness and music alerts
 - Per-app profiles and per-app volume
 - Windows Terminal styling
@@ -86,7 +89,7 @@ Pryssm Win can install updates by itself, only tell you about them, or not look 
 - The update check does not send information about you or your PC.
 - Weather sends only the city you choose to Open-Meteo.
 - Lyrics, when turned on, send the song and artist names to LRCLIB.
-- Clipboard history is off by default and stays in memory. Only pinned items are saved to disk, encrypted.
+- Clipboard history is off by default. Only pinned items are saved to disk, encrypted, unless you choose to keep the rest after a restart too, also encrypted.
 - Problem reports and themes are sent only when you click Send. You can read and edit the whole report first.
 
 ## Compatibility

@@ -14,20 +14,22 @@ impl Area {
     fn d2(self) -> D2D_RECT_F { D2D_RECT_F { left: self.x, top: self.y, right: self.x + self.w, bottom: self.y + self.h } }
 }
 #[derive(Clone, PartialEq, Debug)]
-pub enum Hit { Start, App(String), Volume, Order(Order), Desktop, Panel, /** abre o cartao de detalhes de um modulo */ Detail(Tab), /** uma regua: o que muda, onde fica, e se e em pe */ Slide(Knob, Area, bool), Focus(crate::foco::Do), /** marca ou desmarca a tarefa desta linha */ Task(usize), /** a foto seguinte */ Photo, /** captura a tela */ Shot, /** escolhe um arranjo de janelas */ Sets, /** abre o download que terminou; senao, mostra na pasta */ File(bool), NoticesOn, Notice(crate::avisos::Do), /** abre o cartao com dois cliques */ Twice(Tab), /** liga e desliga o modo de reorganizar a central */ Arrange, Link(crate::conexoes::Ask), Clip(u64), ClipPin(u64), ClipDrop(u64), ClipsClear, ClipsOn, /** o calendario anda, ou volta ao mes de hoje com 0 */ Month(i32), /** abre um programa */ Run(String), /** traz o tocador para a frente */ Raise, Tray(u64), More, Open(String), /** um arquivo, conta ou comando da busca */ Extra(Extra), /** mostra um tipo de resultado */ Only(menu::Only), /** fixa ou tira do menu */ Pin(String), /** mostra o arquivo na pasta */ Reveal(busca::File), Power(Power), /** o campo de busca do menu */ Search, /** a engrenagem do menu */ Settings, /** a barra de rolagem do menu */ Scroll, /** trazer a janela */ Window(isize), /** fechar a janela */ Shut(isize), /** uma acao do cartao de um app */ Card(crate::cartao::Do) }
+pub enum Hit { Start, App(String), Volume, Order(Order), Desktop, Panel, /** abre o cartao de detalhes de um modulo */ Detail(Tab), /** uma regua: o que muda, onde fica, e se e em pe */ Slide(Knob, Area, bool), Focus(crate::foco::Do), /** marca ou desmarca a tarefa desta linha */ Task(usize), /** a foto seguinte */ Photo, /** captura a tela */ Shot, /** escolhe um arranjo de janelas */ Sets, /** abre o download que terminou; senao, mostra na pasta */ File(bool), NoticesOn, Notice(crate::avisos::Do), /** abre o cartao com dois cliques */ Twice(Tab), /** liga e desliga o modo de reorganizar a central */ Arrange, Link(crate::conexoes::Ask), Clip(u64), ClipPin(u64), ClipDrop(u64), /** um filtro */ ClipKind(crate::copias::Kind), /** guardar os nao fixados */ ClipKeep, ClipsClear, ClipsOn, /** o calendario anda, ou volta ao mes de hoje com 0 */ Month(i32), /** abre um programa */ Run(String), /** traz o tocador para a frente */ Raise, Tray(u64), More, Open(String), /** um arquivo, conta ou comando da busca */ Extra(Extra), /** mostra um tipo de resultado */ Only(menu::Only), /** fixa ou tira do menu */ Pin(String), /** mostra o arquivo na pasta */ Reveal(busca::File), Power(Power), /** o campo de busca do menu */ Search, /** a engrenagem do menu */ Settings, /** a barra de rolagem do menu */ Scroll, /** trazer a janela */ Window(isize), /** fechar a janela */ Shut(isize), /** uma acao do cartao de um app */ Card(crate::cartao::Do), /** traz de volta o que acabou de sair */ Undo, /** um botao da pastinha de um grupo */ Group(crate::grupos::Do), /** um botao dos ajustes rapidos */ Quick(crate::rapido::Do) }
 /// Os cartoes que os modulos da barra abrem.
 #[derive(Clone, Copy, PartialEq, Debug, Hash)]
-pub enum Tab { System, Calendar, Volume, Weather, Music, /** o brilho */ Light, /** o modo foco */ Focus, /** rede, Wi-Fi e Bluetooth */ Links, /** o que foi copiado */ Clips, /** as notificacoes */ Notices, /** os icones da bandeja */ Tray, /** um app da barra, com o botao direito */ App, /** a central, com todos */ Hub }
+pub enum Tab { System, Calendar, Volume, Weather, Music, /** o brilho */ Light, /** o modo foco */ Focus, /** rede, Wi-Fi e Bluetooth */ Links, /** o que foi copiado */ Clips, /** as notificacoes */ Notices, /** os icones da bandeja */ Tray, /** um app da barra, com o botao direito */ App, /** os ajustes rapidos, do botao direito */ Quick, /** a pastinha de um grupo de apps */ Group, /** a central, com todos */ Hub }
 /// O que uma regua controla.
 #[derive(Clone, Copy, PartialEq, Debug, Hash)]
-pub enum Knob { Volume, /** o monitor */ Light(isize), /** o programa */ Voice(u64), /** o ponto da musica */ Seek, /** o volume do tocador */ Player }
+pub enum Knob { Volume, /** o monitor */ Light(isize), /** o programa */ Voice(u64), /** o ponto da musica */ Seek, /** o volume do tocador */ Player, /** o tamanho da barra */ Size }
 pub type Hits = Vec<(Area, Hit)>;
 
 /// Um botao da barra: um app aberto, fixado, ou os dois.
 #[derive(Clone, PartialEq, Debug, Default, Hash)]
-pub struct App { pub key: String, /** o que o Windows usa para achar o icone e abrir */ pub target: String, pub name: String, pub windows: usize, pub front: bool, pub pinned: bool }
+pub struct App { pub key: String, /** o que o Windows usa para achar o icone e abrir */ pub target: String, pub name: String, pub windows: usize, pub front: bool, pub pinned: bool, /** um grupo: os apps que aparecem no icone */ pub tiles: Vec<String> }
+/// O lugar de cada miniatura do grupo, em casas: com dois ou tres apps, a sobra fica no meio.
+fn tile(n: usize, i: usize) -> (f32, f32) { (if n == 3 && i == 2 { 0.5 } else { (i % 2) as f32 }, if n <= 2 { 0.5 } else { (i / 2) as f32 }) }
 #[derive(Clone, Copy)]
-pub struct View<'a> { pub info: &'a Info, pub now: Now, pub apps: &'a [App], pub title: &'a str, pub cursor: Option<(f32, f32)>, pub tray: &'a [Icon], /** a seta da bandeja: ha icones guardados, e estao abertos */ pub more: Option<bool>, /** o monitor em que isto aparece */ pub mon: isize, pub focus: Option<crate::foco::Shown>, /** a barra abrindo, de 0 a 1: os icones sobem um por um */ pub rise: f32, /** um app na mao: qual, onde os outros estao (em casas) e se o lugar dele aparece */ pub hold: Option<(usize, &'a [f32], bool)> }
+pub struct View<'a> { pub info: &'a Info, pub now: Now, pub apps: &'a [App], pub title: &'a str, pub cursor: Option<(f32, f32)>, pub tray: &'a [Icon], /** a seta da bandeja: ha icones guardados, e estao abertos */ pub more: Option<bool>, /** o monitor em que isto aparece */ pub mon: isize, pub focus: Option<crate::foco::Shown>, /** as pausas do foco: se vem ligadas, e quantos minutos */ pub plan: (bool, u32), /** a barra abrindo, de 0 a 1: os icones sobem um por um */ pub rise: f32, /** um app na mao: qual, onde os outros estao (em casas) se o lugar dele aparece e o app que vai receber ele em um grupo */ pub hold: Option<(usize, &'a [f32], bool, Option<usize>)> }
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Side { Left, Center, Right }
@@ -101,7 +103,7 @@ impl Pen {
         unsafe { self.d.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2(), radiusX: k, radiusY: k }, self.ink(c, a)); }
     }
     /// De uma cor a outra, na diagonal.
-    fn blend(&self, r: Area, radius: f32, (a, b): (Rgb, Rgb), (from, to): (f32, f32)) {
+    pub fn blend(&self, r: Area, radius: f32, (a, b): (Rgb, Rgb), (from, to): (f32, f32)) {
         if self.dry || r.w <= 0.0 || r.h <= 0.0 { return; }
         let stop = |p: f32, c: Rgb, a: f32| D2D1_GRADIENT_STOP { position: p, color: D2D1_COLOR_F { r: c[0] as f32 / 255.0, g: c[1] as f32 / 255.0, b: c[2] as f32 / 255.0, a } };
         let k = radius.min(r.w / 2.0).min(r.h / 2.0);
@@ -224,7 +226,15 @@ impl Pen {
         unsafe { self.d.CreateBitmap(D2D_SIZE_U { width: w, height: h }, Some(bgra.as_ptr() as _), w * 4, &p).and_then(|b| b.cast()) }
     }
     pub fn app_icon(&mut self, a: &App, r: Area, c: Rgb) {
-        self.icon(&a.target, &a.name, r, c)
+        if a.tiles.is_empty() { return self.icon(&a.target, &a.name, r, c); }
+        // Um grupo: ate quatro apps, em miniatura, em um quadrado de vidro.
+        self.fill(r, r.w * 0.27, [255; 3], 0.2);
+        let (gap, one) = (r.w * 0.08, r.w * 0.38);
+        for (i, t) in a.tiles.iter().take(4).enumerate() {
+            let name = t.rsplit('\\').next().unwrap_or(t);
+            let (x, y) = tile(a.tiles.len().min(4), i);
+            self.icon(t, name, area(r.x + gap + x * (one + gap), r.y + gap + y * (one + gap), one, one), c);
+        }
     }
     /// Corta o desenho nesta area ate a chamada com `false`.
     pub fn clip(&self, r: Area, on: bool) { if !self.dry { unsafe { if on { self.d.PushAxisAlignedClip(&r.d2(), D2D1_ANTIALIAS_MODE_ALIASED); } else { self.d.PopAxisAlignedClip(); } } } }
@@ -237,9 +247,11 @@ impl Pen {
         match got {
             Some(b) => self.picture(&b, r, 0.0, 1.0),
             None => {
-                self.fill(r, r.w * 0.28, c, 0.35);
+                // A letra escura ou clara, para ler em qualquer vidro.
+                let light = c[0] as f32 * 0.3 + c[1] as f32 * 0.59 + c[2] as f32 * 0.11 > 150.0;
+                self.fill(r, r.w * 0.28, c, 0.85);
                 let l = name.chars().next().unwrap_or('?').to_uppercase().to_string();
-                self.text(&l, r, &Type { font: "Segoe UI", size: r.h * 0.55, bold: true, color: [255; 3], alpha: 1.0 }, Side::Center);
+                self.text(&l, r, &Type { font: "Segoe UI", size: r.h * 0.55, bold: true, color: if light { [20; 3] } else { [255; 3] }, alpha: 1.0 }, Side::Center);
             }
         }
     }
@@ -405,7 +417,7 @@ fn module(p: &mut Pen, m: Module, x: f32, b: &Bar, v: &View, hits: &mut Hits) ->
         Module::Copias => { let s = b.font_size * 1.25; p.symbol("\u{E77F}", area(x, 0.0, s, h), s, k.fg, 0.95); s }
         Module::Foco => {
             let s = b.font_size * 1.25;
-            p.symbol("\u{E916}", area(x, 0.0, s, h), s, if v.focus.is_some() { k.accent } else { k.fg }, 0.95);
+            p.symbol("\u{E916}", area(x, 0.0, s, h), s, match v.focus { Some(f) if f.rest => crate::foco::CALM, Some(_) => k.accent, None => k.fg }, 0.95);
             let Some(f) = v.focus else { return s };
             let vw = p.width("00:00", &k.font, b.font_size, b.bold).max(p.width(&f.clock(), &k.font, b.font_size, b.bold)) + 1.0;
             p.text(&f.clock(), area(x + s + 5.0, 0.0, vw, h), &Type { alpha: if f.paused { 0.55 } else { 1.0 }, ..ty }, Side::Left);
@@ -453,7 +465,7 @@ fn module(p: &mut Pen, m: Module, x: f32, b: &Bar, v: &View, hits: &mut Hits) ->
                 let spot = area(x + n as f32 * cell, 0.0, cell, h);
                 let r = area(x + v.hold.and_then(|o| o.1.get(n).copied()).unwrap_or(n as f32) * cell, 0.0, cell, h);
                 let mid = r.x + cell / 2.0;
-                if let Some((_, _, gap)) = v.hold.filter(|o| o.0 == n) {
+                if let Some((_, _, gap, _)) = v.hold.filter(|o| o.0 == n) {
                     let s = (b.icon + 6.0).min(h - 4.0);
                     if gap { p.fill(area(mid - s / 2.0, (h - s) / 2.0, s, s), s * 0.27, k.accent, 0.32); }
                     hits.push((spot, Hit::App(a.key.clone())));
@@ -463,6 +475,9 @@ fn module(p: &mut Pen, m: Module, x: f32, b: &Bar, v: &View, hits: &mut Hits) ->
                 let near = v.cursor.map_or(0.0, |c| (1.0 - (c.0 - mid).abs() / (cell * 2.2)).max(0.0));
                 let s = (b.icon * (1.0 + (b.zoom - 1.0).max(0.0) * near * near * (3.0 - 2.0 * near))).min(h - 6.0);
                 if b.marker == 3 && a.windows > 0 { p.fill(area(r.x + 1.0, 4.0, cell - 2.0, h - 8.0), 9.0, if a.front { k.accent } else { k.fg }, if a.front { 0.4 } else { 0.1 }); }
+                // Vai receber o que esta na mao: cresce em cima de um quadro claro.
+                let into = v.hold.is_some_and(|o| o.3 == Some(n));
+                if into { let s = (b.icon * 1.36).min(h - 2.0); p.fill(area(mid - s / 2.0, (h - s) / 2.0, s, s), s * 0.27, k.accent, 0.55); }
                 let late = 0.35 * n as f32 / v.apps.len().max(2) as f32;
                 let low = (1.0 - ((v.rise - 0.3 - late) / 0.35).clamp(0.0, 1.0)).powi(2) * h;
                 p.app_icon(a, area(mid - s / 2.0, (h - s) / 2.0 + low, s, s), k.accent);
@@ -620,7 +635,13 @@ fn sound_rows(i: &Info) -> (f32, f32, f32) {
     (98.0, 98.0 + outs, 98.0 + outs + apps)
 }
 pub fn detail_size(t: Tab, i: &Info) -> (f32, f32) {
-    match t { Tab::Tray => { let (w, h, c, _) = tray_grid(i); (w as f32 * c + 20.0, h as f32 * c + 20.0) } Tab::Links => crate::conexoes::size(&i.links), Tab::Clips => crate::copias::size(i.clips.is_some()), Tab::Notices => crate::avisos::size(i), Tab::Volume => (320.0, sound_rows(i).2 + 60.0), Tab::Light => (320.0, 158.0 + 62.0 * i.lights.len().saturating_sub(1) as f32), Tab::Focus => (300.0, 330.0), Tab::Hub | Tab::App => (0.0, 0.0), Tab::System => (340.0, 262.0), Tab::Calendar => (300.0, 280.0), Tab::Weather => Kind::Clima.size(), Tab::Music => crate::musica::size(i) }
+    match t { Tab::Tray => { let (w, h, c, _) = tray_grid(i); (w as f32 * c + 20.0, h as f32 * c + 20.0) } Tab::Links => crate::conexoes::size(&i.links), Tab::Clips => crate::copias::size(i.clips.is_some()), Tab::Notices => crate::avisos::size(i), Tab::Volume => (320.0, sound_rows(i).2 + 60.0), Tab::Light => (320.0, 158.0 + 62.0 * i.lights.len().saturating_sub(1) as f32), Tab::Focus => (300.0, 330.0), Tab::Hub | Tab::App | Tab::Quick | Tab::Group => (0.0, 0.0), Tab::System => (340.0, 262.0), Tab::Calendar => (300.0, 280.0), Tab::Weather => Kind::Clima.size(), Tab::Music => crate::musica::size(i) }
+}
+/// Uma chave de ligar e desligar; quem chama poe a area de clique.
+pub fn switch(p: &Pen, r: Area, on: bool, k: &Skin) {
+    p.fill(r, r.h / 2.0, if on { k.accent } else { k.fg }, if on { 1.0 } else { 0.25 });
+    let s = r.h - 5.0;
+    p.fill(area(if on { r.x + r.w - s - 2.5 } else { r.x + 2.5 }, r.y + 2.5, s, s), s / 2.0, [255; 3], 1.0);
 }
 /// O valor do ponto `p` em uma regua.
 pub fn slide_value(r: Area, up: bool, p: (f32, f32)) -> f32 { if up { 1.0 - (p.1 - r.y) / r.h } else { (p.0 - r.x) / r.w }.clamp(0.0, 1.0) }
@@ -737,6 +758,7 @@ pub fn detail(p: &mut Pen, t: Tab, k: &Skin, v: &View, months: i32, level: Optio
             p.text(tr("Modo foco"), area(22.0, 16.0, w - 44.0, 26.0), &ty(16.0, true, 1.0), Side::Left);
             let c = (w / 2.0, 142.0);
             let f = v.focus;
+            let k = &if f.is_some_and(|f| f.rest) { crate::foco::calm(k) } else { k.clone() };
             p.ring(c, 82.0, 10.0, f.map_or(0.0, |f| f.part), k);
             let mid = area(c.0 - 80.0, c.1 - 30.0, 160.0, 48.0);
             let words = area(mid.x, mid.y + 44.0, mid.w, 22.0);
@@ -754,11 +776,15 @@ pub fn detail(p: &mut Pen, t: Tab, k: &Skin, v: &View, months: i32, level: Optio
                     p.text(&format!("{own:02}:00"), mid, &ty(38.0, true, 1.0), Side::Center);
                     p.text(tr("minutos"), words, &ty(12.0, false, 0.7), Side::Center);
                     for (n, m) in [15, own, 50].into_iter().enumerate() { hits.push((cell(p, n, 3, &format!("{m} min"), n == 1), Hit::Focus(Do::Start(m)))); }
-                    p.text(tr("Escolha o tempo para começar"), area(18.0, h - 36.0, w - 36.0, 22.0), &ty(11.5, false, 0.6), Side::Center);
+                    let (r, on) = (area(18.0, h - 36.0, w - 36.0, 28.0), v.plan.0);
+                    if over(r) { p.fill(r, 9.0, k.fg, 0.1); }
+                    p.text(&with("Pausas de {} min entre os focos", &v.plan.1.to_string()), area(r.x + 8.0, r.y, r.w - 60.0, r.h), &ty(12.0, false, 0.85), Side::Left);
+                    switch(p, area(r.x + r.w - 42.0, r.y + 4.0, 36.0, 20.0), on, k);
+                    hits.push((r, Hit::Focus(Do::Cycle)));
                 }
                 Some(f) => {
                     p.text(&if f.done { tr("Pronto!").into() } else { f.clock() }, mid, &ty(38.0, true, 1.0), Side::Center);
-                    p.text(if f.done { tr("Tempo concluído") } else if f.paused { tr("Pausado") } else { tr("Foco") }, words, &ty(12.0, false, 0.7), Side::Center);
+                    p.text(if f.done { tr("Tempo concluído") } else if f.paused { tr("Pausado") } else if f.rest { tr("Pausa") } else { tr("Foco") }, words, &ty(12.0, false, 0.7), Side::Center);
                     if f.done { hits.push((cell(p, 0, 1, tr("Fechar"), true), Hit::Focus(Do::Stop))); } else {
                         hits.push((cell(p, 0, 3, if f.paused { tr("Continuar") } else { tr("Pausar") }, true), Hit::Focus(Do::Pause)));
                         hits.push((cell(p, 1, 3, "+5 min", false), Hit::Focus(Do::More)));
@@ -963,12 +989,13 @@ pub fn menu_scroll(l: Area, total: f32, y: f32) -> f32 {
 }
 /// O campo de busca, igual no menu e na area de transferencia.
 #[allow(clippy::too_many_arguments)]
-fn search_line(p: &Pen, k: &Skin, w: f32, y: f32, f: f32, (query, mark, shift, caret): (&str, std::ops::Range<usize>, f32, bool), hint: &str, cursor: Option<(f32, f32)>) -> Hits {
+#[allow(clippy::too_many_arguments)]
+fn search_line(p: &Pen, k: &Skin, w: f32, y: f32, f: f32, (query, mark, shift, caret): (&str, std::ops::Range<usize>, f32, bool), hint: &str, icon: &str, cursor: Option<(f32, f32)>) -> Hits {
     let ty = |size: f32, bold: bool, alpha: f32| Type { font: &k.font, size, bold, color: k.fg, alpha };
     let s = area(16.0, y, w - 32.0, 44.0);
     p.fill(s, 12.0, k.fg, if cursor.is_some_and(|c| s.has(c)) { 0.15 } else { 0.09 });
     p.fill(area(s.x + 12.0, s.y + s.h - 2.0, s.w - 24.0, 2.0), 1.0, k.accent, 0.9);
-    p.symbol("\u{E721}", area(s.x + 6.0, s.y, 34.0, s.h), 16.0, k.accent, 1.0);
+    p.symbol(icon, area(s.x + 6.0, s.y, 34.0, s.h), 16.0, k.accent, 1.0);
     let t = Area { y, ..menu_field((w, 0.0)) };
     if query.is_empty() { p.text(hint, t, &ty(f + 2.0, false, 0.5), Side::Left); } else {
         let part = |p: &Pen, n: usize| t.x - shift + p.width(&query[..query.char_indices().nth(n).map_or(query.len(), |c| c.0)], &k.font, f + 2.0, false);
@@ -986,7 +1013,10 @@ fn name_room(name: f32, room: f32, need: f32, alone: bool) -> f32 {
     name.min(if alone { room } else if need > 0.0 { (room - need - 12.0).max(room * 0.25) } else { room * 0.66 })
 }
 #[allow(clippy::too_many_arguments)]
-pub fn search_box(p: &Pen, k: &Skin, w: f32, y: f32, f: &crate::campo::Field, caret: bool, hint: &str, cursor: Option<(f32, f32)>) -> Hits { search_line(p, k, w, y, 12.0, (&f.text, f.anchor..f.caret, f.shift, caret), hint, cursor) }
+pub fn search_box(p: &Pen, k: &Skin, w: f32, y: f32, f: &crate::campo::Field, caret: bool, hint: &str, cursor: Option<(f32, f32)>) -> Hits { text_box(p, k, w, y, f, caret, hint, "\u{E721}", cursor) }
+/// Um campo de texto com o desenho `icon` no comeco.
+#[allow(clippy::too_many_arguments)]
+pub fn text_box(p: &Pen, k: &Skin, w: f32, y: f32, f: &crate::campo::Field, caret: bool, hint: &str, icon: &str, cursor: Option<(f32, f32)>) -> Hits { search_line(p, k, w, y, 12.0, (&f.text, f.anchor..f.caret, f.shift, caret), hint, icon, cursor) }
 const RED: (Rgb, Rgb) = (c(0xE5385F), c(0xFF6F61));
 /// As duas cores do tema: o destaque e a ultima da borda.
 fn theme(k: &Skin) -> (Rgb, Rgb) { (k.accent, k.style.colors[3]) }
@@ -1093,7 +1123,7 @@ pub fn menu(p: &mut Pen, m: &Menu, size: (f32, f32), v: &MenuView) -> Hits {
     let f = m.font_size;
     let mut hits = Vec::new();
     p.glass_over(area(0.0, 0.0, w, h), k);
-    hits.extend(search_line(p, k, w, 16.0, f, (v.query, v.mark.clone(), v.shift, v.caret), tr("Digite para buscar"), v.cursor));
+    hits.extend(search_line(p, k, w, 16.0, f, (v.query, v.mark.clone(), v.shift, v.caret), tr("Digite para buscar"), "\u{E721}", v.cursor));
     let l = menu_list(m, size);
     let (cells, total) = menu::layout(m, v.all, v.state, v.query, v.found, v.only, l.w);
     if !p.dry { unsafe { p.d.PushAxisAlignedClip(&l.d2(), D2D1_ANTIALIAS_MODE_ALIASED); } }
@@ -1212,7 +1242,7 @@ pub fn sample() -> (Info, Vec<App>) {
         music: Some(dados::Music { album: tr("Álbum").into(), seek: true, shuffle: Some(false), repeat: Some(0), app: String::new(), voice: Some(crate::som::Voice { volume: 0.7, name: "Spotify".into(), ..Default::default() }), colors: None, still: None, title: tr("Nome da música").into(), artist: tr("Artista").into(), playing: true, progress: 0.4, pos: 12.0, len: 30.0, at: None, art: None }),
         weather: Some(dados::Weather { place: tr("Sua cidade").into(), temp: 24.0, code: 2, humidity: 65.0, wind: 11.0, days: vec![(2, 27.0, 18.0), (61, 23.0, 17.0), (0, 29.0, 19.0), (3, 25.0, 18.0)] }), ..Default::default() };
     let win = std::env::var("SystemRoot").unwrap_or(r"C:\Windows".into());
-    let app = |n: &str, f: &str, windows, front| App { key: f.into(), target: format!("{win}\\{f}"), name: n.into(), windows, front, pinned: true };
+    let app = |n: &str, f: &str, windows, front| App { key: f.into(), target: format!("{win}\\{f}"), name: n.into(), windows, front, pinned: true, tiles: Vec::new() };
     (info, vec![app(tr("Bloco de Notas"), "notepad.exe", 1, false), app("Editor", "regedit.exe", 2, true), app(tr("Ajuda"), "hh.exe", 0, false), app("X", "nao-existe.exe", 1, false)])
 }
 

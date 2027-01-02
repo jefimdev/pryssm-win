@@ -1,17 +1,18 @@
-//! O historico do que foi copiado: textos e imagens. Vem desligado; fica na memoria, e so o que for fixado vai para o disco, cifrado para este usuario.
+//! O historico do que foi copiado: textos e imagens. Vem desligado. O que for fixado vai para o disco, cifrado para este usuario; o resto, so se a pessoa quiser.
 use crate::{apply::Paths, campo::Field, config::{Clips, Menu, Skin}, desenho::{self, area, Area, Hit, Hits, Pen, Side, Type, View}, idioma::{tr, with}, menu::plain};
-use std::{path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering::Relaxed}, Arc, Mutex}, thread::JoinHandle};
+use std::{path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering::Relaxed}, Arc, Mutex}, thread::JoinHandle, time::{Duration, Instant}};
 use windows::{core::{w, PCWSTR}, Win32::{Foundation::*, Graphics::Gdi::*, System::{DataExchange::*, LibraryLoader::GetModuleHandleW}, UI::{Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_NOREPEAT, MOD_WIN}, WindowsAndMessaging::*}}};
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum What { Text(Arc<str>), /** a imagem como o Windows a entregou, e uma miniatura em BGRA */ Image { w: u32, h: u32, dib: Arc<Vec<u8>>, small: Arc<(u32, u32, Vec<u8>)> } }
 impl What { fn bytes(&self) -> usize { match self { What::Text(t) => t.len(), What::Image { dib, small, .. } => dib.len() + small.2.len() } } }
 #[derive(Clone, PartialEq, Debug)]
-pub struct Clip { pub id: u64, pub pinned: bool, pub what: What }
+pub struct Clip { pub id: u64, pub pinned: bool, /** quando foi copiado, em segundos */ pub at: u64, pub what: What }
 const TEXT_MAX: usize = 400_000;
 const IMAGE_MAX: usize = 48 << 20;
 const TOTAL_MAX: usize = 128 << 20;
 
+fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) }
 /// O mais novo primeiro.
 #[derive(Default)]
 struct Store { list: Arc<Vec<Clip>>, next: u64, ver: u64 }
@@ -23,17 +24,33 @@ impl Store {
         self.edit(|v| {
             // Copiado de novo: volta para o alto, com o alfinete que tinha.
             let pinned = v.iter().position(|c| c.what == what).is_some_and(|i| v.remove(i).pinned);
-            v.insert(0, Clip { id, pinned, what });
+            v.insert(0, Clip { id, pinned, at: now(), what });
         });
         self.trim(max);
     }
     /// Os fixados guardados no disco. Ja entram com o alfinete: sem ele, o limite os tiraria na hora.
     fn pins(&mut self, old: Vec<String>) {
-        for t in old.into_iter().rev() { self.next += 1; let c = Clip { id: self.next, pinned: true, what: What::Text(t.into()) }; self.edit(|v| v.insert(0, c)); }
+        for t in old.into_iter().rev() { self.next += 1; let c = Clip { id: self.next, pinned: true, at: now(), what: What::Text(t.into()) }; self.edit(|v| v.insert(0, c)); }
+    }
+    /// Os nao fixados da ultima vez, na ordem em que estavam.
+    fn recent(&mut self, old: Vec<(u64, What)>) { for (at, what) in old { self.next += 1; let c = Clip { id: self.next, pinned: false, at, what }; self.edit(|v| v.push(c)); } }
+    /// Os nao fixados somem depois de `days` dias.
+    fn age(&mut self, days: u32, now: u64) {
+        let old = |c: &Clip| !c.pinned && days > 0 && now.saturating_sub(c.at) >= days as u64 * 86400;
+        if self.list.iter().any(old) { self.edit(|v| v.retain(|c| !old(c))); }
+    }
+    /// Traz de volta o que foi apagado de `was`, cada um no seu lugar. O que foi copiado depois fica no alto.
+    fn back(&mut self, was: &[Clip]) {
+        self.edit(|v| {
+            let mut new: Vec<Clip> = v.iter().filter(|c| !was.iter().any(|w| w.id == c.id)).cloned().collect();
+            let old: Vec<Clip> = was.iter().filter(|w| !new.iter().any(|c| c.what == w.what)).map(|w| v.iter().find(|c| c.id == w.id).unwrap_or(w).clone()).collect();
+            new.extend(old);
+            *v = new;
+        });
     }
     /// As imagens fixadas, cada uma no lugar que tinha entre os fixados. So logo depois de `pins`.
     fn pictures(&mut self, old: Vec<(usize, What)>) {
-        for (at, what) in old { self.next += 1; let c = Clip { id: self.next, pinned: true, what }; self.edit(|v| { let at = at.min(v.len()); v.insert(at, c) }); }
+        for (at, what) in old { self.next += 1; let c = Clip { id: self.next, pinned: true, at: now(), what }; self.edit(|v| { let at = at.min(v.len()); v.insert(at, c) }); }
     }
     /// Os fixados nao contam no limite, e so saem a pedido.
     fn trim(&mut self, max: usize) {
@@ -90,8 +107,37 @@ fn get_shots(dir: &Path) -> Vec<(usize, What)> {
     list.into_iter().filter(|x| !x.1.contains(['/', '\\', ':'])).filter_map(|(i, n)| Some((i, image(blob(&std::fs::read(dir.join(n)).ok()?, true)?)?))).collect()
 }
 
-/// Enquanto existir, o historico esta ligado. Ao sair, o que nao foi fixado se perde.
-pub struct Keeper { store: Arc<Mutex<Store>>, file: PathBuf, asked: Arc<AtomicBool>, thread: u32, join: Option<JoinHandle<()>>, max: Arc<Mutex<Clips>>, /** as imagens fixadas, como estao no disco */ saved: Mutex<Shots>, /** cifrar uma imagem grande demora: outra linha grava, na ordem dos pedidos */ disk: Option<(std::sync::mpsc::Sender<Shots>, JoinHandle<()>)> }
+/// Os nao fixados no disco: as horas de todos e os textos em um arquivo, cada imagem no dela.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Recent { at: Vec<u64>, texts: Vec<(usize, String)> }
+fn recent_at(data: &Path) -> (PathBuf, PathBuf) { (data.join("copias-recentes.bin"), data.join("copias-recentes")) }
+fn put_recent(data: &Path, list: Option<&[Clip]>) {
+    let (file, dir) = recent_at(data);
+    let Some(list) = list else { let _ = std::fs::remove_file(file); let _ = std::fs::remove_dir_all(dir); return };
+    let (mut r, mut pics) = (Recent::default(), Shots::new());
+    for (i, c) in list.iter().filter(|c| !c.pinned).enumerate() {
+        r.at.push(c.at);
+        match &c.what { What::Text(t) => r.texts.push((i, t.to_string())), What::Image { dib, .. } => pics.push((i, dib.clone())) }
+    }
+    if let Some(b) = serde_json::to_vec(&r).ok().and_then(|v| blob(&v, false)) { let _ = crate::apply::atomic_bytes(&file, &b); }
+    put_shots(&dir, &pics);
+}
+fn get_recent(data: &Path) -> Vec<(u64, What)> {
+    let (file, dir) = recent_at(data);
+    let r: Recent = std::fs::read(file).ok().and_then(|b| blob(&b, true)).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let mut all: Vec<(usize, What)> = r.texts.into_iter().map(|(i, t)| (i, What::Text(t.into()))).chain(get_shots(&dir)).collect();
+    all.sort_by_key(|x| x.0);
+    all.into_iter().filter_map(|(i, w)| Some((*r.at.get(i)?, w))).collect()
+}
+/// Com o historico desligado, nada dos nao fixados fica no disco.
+pub fn forget(p: &Paths) { put_recent(&p.data, None); }
+/// O que a linha do disco grava: as imagens fixadas, ou os nao fixados (nada: apaga).
+enum Job { Pins(Shots), Recent(Option<Arc<Vec<Clip>>>) }
+/// A gravacao dos nao fixados: a versao gravada, a ultima vista e desde quando, e a ultima conta dos dias.
+struct Later { saved: u64, seen: u64, since: Instant, aged: Option<Instant> }
+
+/// Enquanto existir, o historico esta ligado. Ao sair, o que nao foi fixado so fica se a pessoa quis guardar.
+pub struct Keeper { later: Mutex<Later>, /** a lista de antes de apagar, para desfazer */ gone: Mutex<Option<Arc<Vec<Clip>>>>, store: Arc<Mutex<Store>>, file: PathBuf, asked: Arc<AtomicBool>, thread: u32, join: Option<JoinHandle<()>>, max: Arc<Mutex<Clips>>, /** as imagens fixadas, como estao no disco */ saved: Mutex<Shots>, /** cifrar uma imagem grande demora: outra linha grava, na ordem dos pedidos */ disk: Option<(std::sync::mpsc::Sender<Job>, JoinHandle<()>)> }
 impl Keeper {
     pub fn new(p: &Paths, c: &Clips) -> Option<Keeper> {
         let file = p.data.join("copias.bin");
@@ -101,27 +147,60 @@ impl Keeper {
         let dir = p.data.join("copias-imagens");
         s.pictures(get_shots(&dir));
         let saved = Mutex::new(shots(&s.list));
-        let (to, from) = std::sync::mpsc::channel::<Shots>();
-        let disk = std::thread::Builder::new().name("copias-disco".into()).spawn(move || while let Ok(mut l) = from.recv() { while let Ok(new) = from.try_recv() { l = new; } put_shots(&dir, &l); }).ok().map(|j| (to, j));
+        if c.keep { s.recent(get_recent(&p.data)); s.age(c.days, now()); s.trim(c.max as usize); } else { forget(p); }
+        let later = Mutex::new(Later { saved: if c.keep { s.ver } else { 0 }, seen: s.ver, since: Instant::now(), aged: None });
+        let data = p.data.clone();
+        let (to, from) = std::sync::mpsc::channel::<Job>();
+        let disk = std::thread::Builder::new().name("copias-disco".into()).spawn(move || while let Ok(first) = from.recv() {
+            // So o ultimo pedido de cada tipo vale a gravacao.
+            let (mut pins, mut recent) = (None, None);
+            for j in std::iter::once(first).chain(from.try_iter()) { match j { Job::Pins(l) => pins = Some(l), Job::Recent(l) => recent = Some(l) } }
+            if let Some(l) = pins { put_shots(&dir, &l); }
+            if let Some(l) = recent { put_recent(&data, l.as_ref().map(|l| l.as_slice())); }
+        }).ok().map(|j| (to, j));
         let (store, asked, max) = (Arc::new(Mutex::new(s)), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(c.clone())));
         let (st, ask, cfg) = (store.clone(), asked.clone(), max.clone());
         let (tx, rx) = std::sync::mpsc::channel();
         let join = std::thread::Builder::new().name("copias".into()).spawn(move || unsafe { listen(tx, st, ask, cfg) }).ok()?;
-        Some(Keeper { store, file, asked, thread: rx.recv().ok()?, join: Some(join), max, saved, disk })
+        Some(Keeper { later, gone: Mutex::new(None), store, file, asked, thread: rx.recv().ok()?, join: Some(join), max, saved, disk })
     }
     pub fn set(&self, c: &Clips) {
         let mut m = self.max.lock().unwrap();
         if *m == *c { return; }
-        *m = c.clone();
+        let kept = std::mem::replace(&mut *m, c.clone()).keep;
         drop(m);
+        if kept && !c.keep { self.send(Job::Recent(None)); }
+        let mut l = self.later.lock().unwrap();
+        l.aged = None;
+        if !kept { l.saved = 0; }
+        drop(l);
         self.store.lock().unwrap().trim(c.max as usize);
+    }
+    fn send(&self, j: Job) { if let Some(d) = &self.disk { let _ = d.0.send(j); } }
+    /// De tempos em tempos: tira os vencidos e, quando a lista sossega, grava os nao fixados.
+    pub fn tick(&self) {
+        let c = self.max.lock().unwrap().clone();
+        let mut l = self.later.lock().unwrap();
+        if l.aged.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) { l.aged = Some(Instant::now()); self.store.lock().unwrap().age(c.days, now()); }
+        let (ver, list) = self.list();
+        if l.seen != ver { (l.seen, l.since) = (ver, Instant::now()); return; }
+        if c.keep && l.saved != ver && l.since.elapsed() > Duration::from_secs(2) { l.saved = ver; self.send(Job::Recent(Some(list))); }
+    }
+    /// Desligaram o historico: nada a gravar ao sair.
+    pub fn off(&self) { self.max.lock().unwrap().keep = false; self.send(Job::Recent(None)); }
+    /// Traz de volta o ultimo que foi apagado.
+    pub fn undo(&self) {
+        let Some(was) = self.gone.lock().unwrap().take() else { return };
+        self.store.lock().unwrap().back(&was);
+        self.change(|_| {});
     }
     /// Pediram para abrir pelo atalho.
     pub fn asked(&self) -> bool { self.asked.swap(false, Relaxed) }
     pub fn list(&self) -> (u64, Arc<Vec<Clip>>) { let s = self.store.lock().unwrap(); (s.ver, s.list.clone()) }
     pub fn pin(&self, id: u64) { self.change(|v| if let Some(c) = v.iter_mut().find(|c| c.id == id) { c.pinned = !c.pinned; }) }
-    pub fn drop(&self, id: u64) { self.change(|v| v.retain(|c| c.id != id)) }
-    pub fn clear(&self) { self.change(|v| v.retain(|c| c.pinned)) }
+    pub fn drop(&self, id: u64) { self.mark(); self.change(|v| v.retain(|c| c.id != id)) }
+    pub fn clear(&self) { self.mark(); self.change(|v| v.retain(|c| c.pinned)) }
+    fn mark(&self) { *self.gone.lock().unwrap() = Some(self.list().1); }
     fn change(&self, f: impl FnOnce(&mut Vec<Clip>)) {
         let mut s = self.store.lock().unwrap();
         s.edit(f);
@@ -130,7 +209,7 @@ impl Keeper {
         let now = shots(&s.list);
         let mut was = self.saved.lock().unwrap();
         if now.len() != was.len() || now.iter().zip(&*was).any(|(a, b)| a.0 != b.0 || !Arc::ptr_eq(&a.1, &b.1)) {
-            if let Some(d) = &self.disk { let _ = d.0.send(now.clone()); }
+            self.send(Job::Pins(now.clone()));
             *was = now;
         }
         drop(was);
@@ -142,7 +221,9 @@ impl Drop for Keeper {
     fn drop(&mut self) {
         unsafe { let _ = PostThreadMessageW(self.thread, WM_QUIT, WPARAM(0), LPARAM(0)); }
         if let Some(j) = self.join.take() { let _ = j.join(); }
-        // Espera a ultima imagem chegar ao disco.
+        let (ver, list) = self.list();
+        if self.max.lock().unwrap().keep && self.later.lock().unwrap().saved != ver { self.send(Job::Recent(Some(list))); }
+        // Espera a ultima gravacao chegar ao disco.
         if let Some((to, j)) = self.disk.take() { drop(to); let _ = j.join(); }
     }
 }
@@ -258,19 +339,33 @@ pub fn copy(h: HWND, x: &What) -> bool {
 }
 
 pub fn count(n: usize) -> String { if n == 1 { tr("1 item").into() } else { with("{} itens", &n.to_string()) } }
+/// Os filtros do cartao.
+#[derive(Clone, Copy, PartialEq, Debug, Default, Hash)]
+pub enum Kind { #[default] All, Text, Link, Image }
+pub const KINDS: [(Kind, &str); 4] = [(Kind::All, "Tudo"), (Kind::Text, "Textos"), (Kind::Link, "Links"), (Kind::Image, "Imagens")];
+impl Kind {
+    pub fn next(self, by: isize) -> Kind { KINDS[(KINDS.iter().position(|k| k.0 == self).unwrap_or(0) as isize + by).rem_euclid(KINDS.len() as isize) as usize].0 }
+    fn holds(self, w: &What) -> bool { match (self, w) { (Kind::All, _) | (Kind::Image, What::Image { .. }) => true, (Kind::Link, What::Text(t)) => link(t), (Kind::Text, What::Text(t)) => !link(t), _ => false } }
+}
+/// O texto e so um endereco.
+fn link(t: &str) -> bool {
+    let t = t.trim();
+    let low = t.get(..8).unwrap_or(t).to_ascii_lowercase();
+    ["http://", "https://", "www."].iter().any(|s| low.starts_with(s) && t.len() > s.len()) && !t.contains(char::is_whitespace)
+}
 /// O que o cartao aberto guarda: a busca, a escolhida e a rolagem.
 #[derive(Default)]
-pub struct Look { pub field: Field, pub sel: usize, pub scroll: f32, pub caret: bool }
-pub const SIZE: (f32, f32) = (400.0, 500.0);
+pub struct Look { /** o que aparece */ pub kind: Kind, /** os nao fixados ficam depois de reiniciar */ pub keep: bool, pub field: Field, pub sel: usize, pub scroll: f32, pub caret: bool }
+pub const SIZE: (f32, f32) = (400.0, 560.0);
 pub fn size(on: bool) -> (f32, f32) { if on { SIZE } else { (SIZE.0, 214.0) } }
-fn list_area() -> Area { area(12.0, 72.0, SIZE.0 - 24.0, SIZE.1 - 72.0 - 54.0) }
+fn list_area() -> Area { area(12.0, 114.0, SIZE.0 - 24.0, SIZE.1 - 114.0 - 94.0) }
 /// Os fixados vem antes; a busca olha os textos, sem ligar para acentos.
-pub fn rows(all: &[Clip], query: &str) -> (Vec<(usize, Area)>, f32) {
+pub fn rows(all: &[Clip], query: &str, kind: Kind) -> (Vec<(usize, Area)>, f32) {
     let q = plain(query.trim());
     let show = |c: &Clip| q.is_empty() || matches!(&c.what, What::Text(t) if plain(t.get(..20_000).unwrap_or(t)).contains(&q));
     let mut y = 0.0;
     let mut v = Vec::new();
-    for pinned in [true, false] { for (i, c) in all.iter().enumerate().filter(|x| x.1.pinned == pinned && show(x.1)) {
+    for pinned in [true, false] { for (i, c) in all.iter().enumerate().filter(|x| x.1.pinned == pinned && kind.holds(&x.1.what) && show(x.1)) {
         let h = match &c.what { What::Text(t) if t.trim().contains('\n') || t.chars().take(60).count() > 48 => 58.0, What::Text(_) => 40.0, What::Image { .. } => 96.0 };
         v.push((i, area(0.0, y, list_area().w, h)));
         y += h + 6.0;
@@ -280,16 +375,18 @@ pub fn rows(all: &[Clip], query: &str) -> (Vec<(usize, Area)>, f32) {
 pub fn most(total: f32) -> f32 { (total - list_area().h).max(0.0) }
 /// Rola o bastante para a escolhida aparecer.
 pub fn reveal(l: &mut Look, all: &[Clip]) {
-    let (v, total) = rows(all, &l.field.text);
+    let (v, total) = rows(all, &l.field.text, l.kind);
     if let Some((_, r)) = v.get(l.sel) { l.scroll = l.scroll.min(r.y).max(r.y + r.h - list_area().h).clamp(0.0, most(total)); }
 }
 /// O texto da busca usa as medidas da busca do menu.
 fn as_menu(k: &Skin) -> Menu { Menu { skin: k.clone(), font_size: 12.0, ..Default::default() } }
 pub fn letter(p: &Pen, k: &Skin, q: &str, x: f32) -> usize { desenho::menu_letter(p, &as_menu(k), q, x) }
-pub fn follow(p: &Pen, k: &Skin, f: &mut Field) {
+pub fn follow(p: &Pen, k: &Skin, f: &mut Field) { follow_in(p, k, f, SIZE.0); }
+/// O mesmo campo, em um cartao de outra largura.
+pub fn follow_in(p: &Pen, k: &Skin, f: &mut Field, wide: f32) {
     let m = as_menu(k);
     let (x, total) = (desenho::menu_reach(p, &m, f.part(0..f.caret)), desenho::menu_reach(p, &m, &f.text));
-    f.follow(x, total, desenho::menu_field((SIZE.0, 0.0)).w);
+    f.follow(x, total, desenho::menu_field((wide, 0.0)).w);
 }
 pub fn draw(p: &mut Pen, k: &Skin, v: &View, l: &Look) -> Hits {
     let ty = |size: f32, bold: bool, alpha: f32| Type { font: &k.font, size, bold, color: k.fg, alpha };
@@ -306,8 +403,17 @@ pub fn draw(p: &mut Pen, k: &Skin, v: &View, l: &Look) -> Hits {
     };
     let hint = tr("Buscar no que copiei");
     hits.extend(desenho::search_box(p, k, w, 14.0, &l.field, l.caret, hint, v.cursor));
+    let bar = area(12.0, 72.0, w - 24.0, 34.0);
+    p.fill(bar, 11.0, k.fg, 0.08);
+    for (n, (kind, name)) in KINDS.into_iter().enumerate() {
+        let r = area(bar.x + 3.0 + n as f32 * (bar.w - 6.0) / 4.0, bar.y + 3.0, (bar.w - 6.0) / 4.0, bar.h - 6.0);
+        let on = l.kind == kind;
+        if on { p.fill(r, 9.0, k.accent, 0.85); } else if over(r) { p.fill(r, 9.0, k.fg, 0.12); }
+        p.text(tr(name), r, &ty(13.0, on, if on { 1.0 } else { 0.8 }), Side::Center);
+        hits.push((r, Hit::ClipKind(kind)));
+    }
     let a = list_area();
-    let (rows, total) = rows(all, &l.field.text);
+    let (rows, total) = rows(all, &l.field.text, l.kind);
     if rows.is_empty() { p.write(if all.is_empty() { tr("Nada copiado ainda. Copie algo e volte aqui.") } else { tr("Nada encontrado") }, area(a.x + 20.0, a.y + 30.0, a.w - 40.0, 60.0), &ty(13.0, false, 0.7), Side::Center, true); }
     let scroll = l.scroll.clamp(0.0, most(total));
     p.clip(a, true);
@@ -341,12 +447,18 @@ pub fn draw(p: &mut Pen, k: &Skin, v: &View, l: &Look) -> Hits {
         let near = here || n == l.sel;
         if over(seen(pin)) { p.fill(pin, 8.0, k.fg, 0.18); }
         if near || c.pinned { p.symbol(if c.pinned { "\u{E841}" } else { "\u{E718}" }, pin, 13.0, k.fg, if c.pinned { 1.0 } else { 0.6 }); }
+        if !near && !c.pinned && matches!(&c.what, What::Text(t) if link(t)) { p.text("Link", area(r.x + r.w - 58.0, r.y, 46.0, r.h), &ty(11.5, false, 0.55), Side::Right); }
         if over(seen(gone)) { p.fill(gone, 8.0, k.fg, 0.18); }
         if near { p.symbol("\u{E8BB}", gone, 10.0, k.fg, 0.7); }
         for (r, h) in [(pin, Hit::ClipPin(c.id)), (gone, Hit::ClipDrop(c.id)), (r, Hit::Clip(c.id))] { let s = seen(r); if s.h > 0.0 { hits.push((s, h)); } }
     }
     p.clip(a, false);
     if total > a.h { let bar = (a.h * a.h / total).max(28.0); p.fill(area(w - 9.0, a.y + (a.h - bar) * scroll / most(total), 4.0, bar), 2.0, k.fg, 0.35); }
+    let r = area(12.0, SIZE.1 - 86.0, w - 24.0, 34.0);
+    if over(r) { p.fill(r, 10.0, k.fg, 0.08); }
+    p.text(tr("Guardar ao reiniciar"), area(r.x + 10.0, r.y, r.w - 70.0, r.h), &ty(13.0, false, 0.95), Side::Left);
+    desenho::switch(p, area(r.x + r.w - 48.0, r.y + 6.0, 40.0, 22.0), l.keep, k);
+    hits.push((r, Hit::ClipKeep));
     let y = SIZE.1 - 44.0;
     p.text(&count(all.len()), area(22.0, y, 160.0, 32.0), &ty(12.0, false, 0.6), Side::Left);
     let r = area(w - 160.0, y, 146.0, 32.0);
@@ -362,8 +474,8 @@ pub fn sample() -> Vec<Clip> {
     let mut dib = vec![0u8; 40];
     for (at, v) in [(0, 40u32), (4, 64), (8, 40), (12, 1 | 32 << 16)] { dib[at..at + 4].copy_from_slice(&v.to_le_bytes()); }
     dib.extend(&px);
-    vec![Clip { id: 1, pinned: false, what: What::Text("Reunião às 15h na sala 2".into()) }, Clip { id: 2, pinned: false, what: What::Text("fn main() {\n    println!(\"oi\");\n}".into()) }, Clip { id: 3, pinned: false, what: image(dib).unwrap() },
-        Clip { id: 4, pinned: true, what: What::Text("Rua das Flores, 100 - um endereço comprido o bastante para ocupar duas linhas do cartão".into()) }, Clip { id: 5, pinned: false, what: What::Text("https://exemplo.com".into()) }]
+    vec![Clip { id: 1, pinned: false, at: 0, what: What::Text("Reunião às 15h na sala 2".into()) }, Clip { id: 2, pinned: false, at: 0, what: What::Text("fn main() {\n    println!(\"oi\");\n}".into()) }, Clip { id: 3, pinned: false, at: 0, what: image(dib).unwrap() },
+        Clip { id: 4, pinned: true, at: 0, what: What::Text("Rua das Flores, 100 - um endereço comprido o bastante para ocupar duas linhas do cartão".into()) }, Clip { id: 5, pinned: false, at: 0, what: What::Text("https://exemplo.com".into()) }]
 }
 
 #[cfg(test)]
@@ -394,7 +506,7 @@ mod tests {
     fn as_imagens_fixadas_voltam_do_disco() {
         let dir = std::env::temp_dir().join(format!("glass-total-imagens-{}", std::process::id()));
         let pic = sample()[2].what.clone();
-        let clip = |id, pinned, what: &What| Clip { id, pinned, what: what.clone() };
+        let clip = |id, pinned, what: &What| Clip { id, pinned, at: 0, what: what.clone() };
         let v = [clip(1, true, &t("um")), clip(2, false, &t("solto")), clip(3, true, &pic), clip(4, true, &t("dois"))];
         put_shots(&dir, &shots(&v));
         let mut s = Store::default();
@@ -408,16 +520,52 @@ mod tests {
         assert!(!dir.exists() && get_shots(&dir).is_empty());
     }
     #[test]
+    fn os_nao_fixados_ficam_so_se_a_pessoa_quiser() {
+        let dir = std::env::temp_dir().join(format!("glass-total-recentes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut v = sample();
+        for (i, c) in v.iter_mut().enumerate() { c.at = 100 + i as u64; }
+        put_recent(&dir, Some(&v));
+        let was: Vec<(u64, What)> = v.iter().filter(|c| !c.pinned).map(|c| (c.at, c.what.clone())).collect();
+        assert_eq!(get_recent(&dir), was);
+        let raw = std::fs::read(recent_at(&dir).0).unwrap();
+        assert!(!raw.windows(11).any(|w| w == b"exemplo.com"), "nada legivel no disco");
+        put_recent(&dir, None);
+        assert!(get_recent(&dir).is_empty() && std::fs::read_dir(&dir).unwrap().next().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn os_vencidos_somem_e_o_apagado_volta() {
+        let mut s = Store::default();
+        s.recent(vec![(1000, t("novo")), (10, t("velho"))]);
+        s.pins(vec!["fixo".into()]);
+        let list = |s: &Store| s.list.iter().filter_map(|c| match &c.what { What::Text(t) => Some(t.to_string()), _ => None }).collect::<Vec<_>>();
+        s.age(0, 9_000_000);
+        assert_eq!(list(&s).len(), 3, "zero: nunca");
+        s.age(1, 86_500);
+        assert_eq!(list(&s), ["fixo", "novo"]);
+        for x in ["b", "a"] { s.add(t(x), 9); }
+        let was = s.list.clone();
+        s.edit(|v| v.retain(|c| c.pinned));
+        s.add(t("depois"), 9);
+        s.add(t("a"), 9);
+        s.back(&was);
+        assert_eq!(list(&s), ["a", "depois", "b", "fixo", "novo"], "sem repetir o que foi copiado de novo");
+    }
+    #[test]
     fn busca_e_ordem() {
         let v = sample();
-        let ids = |q: &str| rows(&v, q).0.iter().map(|r| v[r.0].id).collect::<Vec<_>>();
+        let only = |k| rows(&v, "", k).0.iter().map(|r| v[r.0].id).collect::<Vec<_>>();
+        assert_eq!((only(Kind::Text), only(Kind::Link), only(Kind::Image)), (vec![4, 1, 2], vec![5], vec![3]));
+        assert!(Kind::Image.next(1) == Kind::All && Kind::All.next(-1) == Kind::Image && !link("http://") && !link("veja https://a.com") && link(" www.a.com "));
+        let ids = |q: &str| rows(&v, q, Kind::All).0.iter().map(|r| v[r.0].id).collect::<Vec<_>>();
         assert_eq!(ids(""), [4, 1, 2, 3, 5], "fixados antes");
         assert_eq!((ids("reuniao"), ids("ENDERECO"), ids("zzz")), (vec![1], vec![4], vec![]));
         let mut l = Look { sel: 4, ..Default::default() };
-        let many: Vec<Clip> = (0..30).map(|i| Clip { id: i, pinned: false, what: t(&format!("x{i}")) }).collect();
+        let many: Vec<Clip> = (0..30).map(|i| Clip { id: i, pinned: false, at: 0, what: t(&format!("x{i}")) }).collect();
         l.sel = 29;
         reveal(&mut l, &many);
-        assert_eq!(l.scroll, most(rows(&many, "").1));
+        assert_eq!(l.scroll, most(rows(&many, "", Kind::All).1));
         l.sel = 0;
         reveal(&mut l, &many);
         assert_eq!(l.scroll, 0.0);

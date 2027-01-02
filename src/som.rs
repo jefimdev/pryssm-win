@@ -79,6 +79,24 @@ fn of_app(all: &[Voice], app: &str) -> Option<Voice> {
     let fox = app.len() == 16 && app.chars().all(|c| c.is_ascii_hexdigit());
     all.iter().find(|v| stem(v) == tail).or_else(|| all.iter().find(|v| { let s = stem(v); s.len() > 2 && (app.contains(&s) || fox && s == "firefox") })).cloned()
 }
+/// O som de um app da barra: pelo caminho, pelo nome do programa ou, nos da loja, pelo nome que o Windows da.
+fn of_target(all: &[Voice], target: &str) -> Option<Voice> {
+    let t = target.to_lowercase();
+    let file = |s: &str| s.rsplit('\\').next().unwrap_or("").to_string();
+    if let Some(v) = all.iter().find(|v| !t.is_empty() && v.path.to_lowercase() == t) { return Some(v.clone()); }
+    if let Some(id) = t.strip_prefix("shell:appsfolder\\") { return of_app(all, id); }
+    all.iter().find(|v| t.ends_with(".exe") && file(&v.path.to_lowercase()) == file(&t)).cloned()
+}
+/// O volume depois de girar a roda. Em zero, o app fica mudo; mudo, so o que aumenta traz o som de volta.
+fn turned(v: f32, mute: bool, by: f32) -> Option<f32> { if mute && by <= 0.0 { None } else { Some(((if mute { 0.0 } else { v } + by).clamp(0.0, 1.0) * 100.0).round() / 100.0) } }
+/// Muda o som de um app da barra. Devolve como ele ficou; nada, se ele nao tem som.
+pub fn turn(target: &str, by: f32) -> Option<Voice> {
+    let mut all = Vec::new();
+    let _ = each(|x, _| all.push(x));
+    let mut v = of_target(&tidy(all, 64), target)?;
+    if let Some(to) = turned(v.volume, v.mute, by) { level(v.id, to).ok()?; (v.volume, v.mute) = (to, false); }
+    Some(v)
+}
 /// Uma linha por programa, por nome. Se nao couber, saem primeiro os que estao calados.
 fn tidy(all: Vec<Voice>, max: usize) -> Vec<Voice> {
     let mut v: Vec<Voice> = Vec::new();
@@ -124,6 +142,18 @@ fn described(path: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_roda_acha_o_app_e_muda_so_ele() {
+        let v = |path: &str| Voice { path: path.into(), ..Default::default() };
+        let all = [v(r"C:\A\musica.exe"), v(r"C:\Loja\Spotify.exe"), v(r"C:\B\jogo.exe"), v("")];
+        let of = |t: &str| of_target(&all, t).map(|v| v.path);
+        assert_eq!(of(r"c:\a\MUSICA.exe").as_deref(), Some(r"C:\A\musica.exe"));
+        assert_eq!(of(r"D:\Outra\jogo.exe").as_deref(), Some(r"C:\B\jogo.exe"), "o que foi movido de pasta");
+        assert_eq!(of(r"shell:AppsFolder\SpotifyAB.SpotifyMusic_x!Spotify").as_deref(), Some(r"C:\Loja\Spotify.exe"));
+        assert_eq!((of(r"C:\A\notas.exe"), of("")), (None, None), "sem som, nada muda");
+        assert_eq!((turned(0.04, false, -0.05), turned(0.98, false, 0.05), turned(0.6, false, 0.05)), (Some(0.0), Some(1.0), Some(0.65)));
+        assert_eq!((turned(0.6, true, -0.05), turned(0.6, true, 0.05)), (None, Some(0.05)), "o mudo volta baixo");
+    }
     #[test]
     fn uma_linha_por_programa() {
         let v = |id, name: &str, volume, live| Voice { id, name: name.into(), volume, live, ..Default::default() };

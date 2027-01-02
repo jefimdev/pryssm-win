@@ -1,6 +1,6 @@
 //! A aba Apps da pagina da barra: os apps fixados, em ordem, e os abertos que ainda nao estao fixados.
 use super::*;
-use crate::{atalhos::{self, Kind}, config::Own, menu, ordem, pincel as px};
+use crate::{atalhos::{self, Kind}, config::{Group, Own}, grupos, menu, ordem, pincel as px};
 use eframe::egui::{CursorIcon, Id};
 use std::{collections::HashMap, time::SystemTime};
 
@@ -8,22 +8,24 @@ use std::{collections::HashMap, time::SystemTime};
 #[derive(Default)]
 struct Look { /** abertos e sem fixar */ open: Vec<String>, /** fixados que estao abertos */ used: Vec<String>, names: HashMap<String, String>, /** o app escolhido na lista, ja com o caminho certo */ picked: Option<String>, busy: bool }
 #[derive(Default)]
-pub struct Desk { pins: Vec<String>, links: std::collections::BTreeMap<String, Vec<Own>>, /** o app cujos atalhos aparecem, e o novo atalho */ of: String, new: Own, seen: Option<Option<SystemTime>>, look: Arc<Mutex<Look>>, asked: Option<Instant>, /** o que esta na mao: se vem dos fixados, e qual */ drag: Option<(bool, String)>, find: String, icons: HashMap<String, Option<TextureHandle>> }
+pub struct Desk { pins: Vec<String>, groups: Vec<Group>, links: std::collections::BTreeMap<String, Vec<Own>>, /** o app cujos atalhos aparecem, e o novo atalho */ of: String, new: Own, seen: Option<Option<SystemTime>>, look: Arc<Mutex<Look>>, asked: Option<Instant>, /** o que esta na mao: se vem dos fixados, e qual */ drag: Option<(bool, String)>, find: String, icons: HashMap<String, Option<TextureHandle>> }
 
 /// O que fazer com a lista dos fixados.
 enum Do { Pin(String, usize), Unpin(String) }
 
 impl Desk {
+    /// Os fixados soltos e os de dentro dos grupos.
+    fn known(&self) -> Vec<String> { self.pins.iter().filter(|p| grupos::id_of(p).is_none()).chain(self.groups.iter().flat_map(|g| &g.apps)).cloned().collect() }
     /// Os fixados do arquivo, e os abertos uma vez por segundo.
     fn step(&mut self, paths: &Paths, ctx: &egui::Context) {
         let now = std::fs::metadata(paths.state_file()).ok().and_then(|m| m.modified().ok());
-        if self.seen != Some(now) { let s = paths.load_state(); (self.pins, self.links, self.seen, self.asked) = (s.pins, s.links, Some(now), None); }
+        if self.seen != Some(now) { let mut s = paths.load_state(); grupos::tidy(&mut s); self.groups = std::mem::take(&mut s.groups); (self.pins, self.links, self.seen, self.asked) = (s.pins, s.links, Some(now), None); }
         ctx.request_repaint_after(Duration::from_millis(500));
         // Nos testes, a lista vem pronta.
         if cfg!(test) || self.asked.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) { return; }
         { let mut l = self.look.lock().unwrap(); if l.busy { return; } l.busy = true; }
         self.asked = Some(Instant::now());
-        let (look, pins, ctx) = (self.look.clone(), self.pins.clone(), ctx.clone());
+        let (look, pins, ctx) = (self.look.clone(), self.known(), ctx.clone());
         std::thread::spawn(move || {
             unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED); }
             let known = look.lock().unwrap().names.clone();
@@ -82,10 +84,11 @@ impl App {
         d.step(&self.paths, ui.ctx());
         ui.weak(tr("Arraste para mudar a ordem, fixar ou desafixar. Vale na hora, em todos os monitores."));
         let (open, used, names, picked) = { let mut l = d.look.lock().unwrap(); (l.open.clone(), l.used.clone(), l.names.clone(), l.picked.take()) };
-        let name = |t: &String| names.get(t).cloned().unwrap_or_else(|| t.rsplit('\\').next().unwrap_or(t).trim_end_matches(".exe").trim_end_matches(".lnk").into());
-        let pins = d.pins.clone();
+        let groups = d.groups.clone();
+        let name = |t: &String| if let Some(g) = grupos::id_of(t).and_then(|id| groups.iter().find(|g| g.id == id)) { format!("{} ({})", grupos::name(g), with("{} apps", &g.apps.len().to_string())) } else { names.get(t).cloned().unwrap_or_else(|| t.rsplit('\\').next().unwrap_or(t).trim_end_matches(".exe").trim_end_matches(".lnk").into()) };
+        let (pins, known) = (d.pins.clone(), d.known());
         // O que acabou de ser fixado some daqui antes de a outra linha olhar de novo.
-        let open: Vec<String> = open.into_iter().filter(|t| !ordem::pinned(&pins, t)).collect();
+        let open: Vec<String> = open.into_iter().filter(|t| !ordem::pinned(&known, t)).collect();
         let mut act = picked.map(|t| Do::Pin(t, usize::MAX));
         // O app na mao pode ter saido da lista (o painel nao e o unico que fixa).
         if d.drag.as_ref().is_some_and(|(own, t)| !if *own { &pins } else { &open }.contains(t)) { d.drag = None; }
@@ -130,10 +133,11 @@ impl App {
                     ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
                     continue;
                 }
-                let on = own && ordem::pinned(&used, t);
+                let on = own && (ordem::pinned(&used, t) || grupos::id_of(t).is_some_and(|id| groups.iter().any(|g| g.id == id && g.apps.iter().any(|a| ordem::pinned(&used, a)))));
+                let (off, tip) = if grupos::id_of(t).is_some() { (tr("Desfazer grupo"), &say) } else { (tr("Desafixar"), t) };
                 row(ui.painter(), r, icon.as_ref(), &say, false, d.drag.is_none() && (resp.hovered() || resp.has_focus()), if own { if on { 74.0 } else { 26.0 } } else { 70.0 });
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &say));
-                let resp = resp.on_hover_cursor(CursorIcon::Grab).on_hover_text(t);
+                let resp = resp.on_hover_cursor(CursorIcon::Grab).on_hover_text(tip);
                 if own {
                     if on { ui.painter().text(egui::pos2(r.right() - 30.0, r.center().y), Align2::RIGHT_CENTER, tr("aberto"), px::font(11.5), px::SOFT); }
                     // Sem arrastar: o botao direito, ou as setas com o item em foco.
@@ -141,11 +145,11 @@ impl App {
                     resp.context_menu(|ui| {
                         if ui.add_enabled(j > 0, egui::Button::new(tr("Antes"))).clicked() { act = Some(Do::Pin(t.clone(), j - 1)); ui.close_menu(); }
                         if ui.add_enabled(j + 1 < list.len(), egui::Button::new(tr("Depois"))).clicked() { act = Some(Do::Pin(t.clone(), j + 1)); ui.close_menu(); }
-                        if ui.button(tr("Desafixar")).clicked() { act = Some(Do::Unpin(t.clone())); ui.close_menu(); }
+                        if ui.button(off).clicked() { act = Some(Do::Unpin(t.clone())); ui.close_menu(); }
                     });
                     let x = Rect::from_center_size(egui::pos2(r.right() - 14.0, r.center().y), egui::vec2(22.0, 26.0));
-                    let gone = ui.interact(x, Id::new(("desafixar", t)), Sense::click()).on_hover_text(tr("Desafixar"));
-                    gone.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("Desafixar")));
+                    let gone = ui.interact(x, Id::new(("desafixar", t)), Sense::click()).on_hover_text(off);
+                    gone.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, off));
                     px::glyph(ui.painter(), "x", Rect::from_center_size(x.center(), egui::vec2(11.0, 11.0)), if gone.hovered() || gone.has_focus() { px::INK } else { Color32::from_rgb(130, 125, 155) });
                     if gone.clicked() { act = Some(Do::Unpin(t.clone())); }
                 } else {
@@ -196,11 +200,26 @@ impl App {
         if d.drag.is_some() && !held && !ui.input(|i| i.pointer.any_down()) { d.drag = None; }
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) { d.drag = None; }
         if let Some(a) = act {
-            let r = self.paths.edit_state(|s| match &a { Do::Pin(t, to) => ordem::pin(&mut s.pins, t, *to), Do::Unpin(t) => ordem::unpin(&mut s.pins, t) });
-            match r { Ok(s) => { let d = &mut self.fresh.apps; (d.pins, d.asked) = (s.pins, None); } Err(e) => self.note = (false, e) }
+            let r = self.paths.edit_state(|s| {
+                grupos::tidy(s);
+                match &a {
+                    // Ja esta em um grupo da barra: fica nele.
+                    Do::Pin(t, _) if grupos::of(&s.groups, t).is_some() => {}
+                    Do::Pin(t, to) => { ordem::pin(&mut s.pins, t, *to); }
+                    Do::Unpin(t) => match grupos::id_of(t) { Some(id) => { grupos::undo(s, id); } None => { ordem::unpin(&mut s.pins, t); } },
+                }
+            });
+            match r { Ok(s) => { let d = &mut self.fresh.apps; (d.pins, d.groups, d.asked) = (s.pins, s.groups, None); } Err(e) => self.note = (false, e) }
         }
         tick(ui, &mut self.cfg.desk.bar.drag, tr("Arrastar os apps direto na barra"));
         ui.weak(tr("Segure um app na barra e arraste. Solte um app aberto entre os fixados para fixar, ou puxe um fixado para fora da barra para desafixar. Esc cancela."));
+        ui.add_space(6.0);
+        let h = &mut self.cfg.desk.handy;
+        tick(ui, &mut h.groups, tr("Juntar apps em grupos"));
+        ui.weak(tr("Segure um app em cima de outro por um instante e solte. Um clique no grupo mostra os apps; o botão direito muda o nome ou desfaz."));
+        ui.add_space(6.0);
+        tick(ui, &mut h.wheel, tr("Mudar o som de cada app com a roda do mouse"));
+        ui.weak(tr("Gire a roda em cima do ícone de um app que esteja tocando. No resto da barra, ela continua mudando o volume do PC."));
         ui.add_space(6.0);
         tick(ui, &mut self.cfg.desk.bar.card, tr("Cartão de vidro no botão direito dos apps"));
         ui.weak(tr("Mostra as janelas abertas do app: clique em uma para ir até ela, ou no X para fechar só ela. Desligado, abre o menu comum do Windows."));
@@ -213,7 +232,7 @@ impl App {
         if c.own {
             // Os que ja tem atalhos aparecem mesmo fechados e sem fixar.
             let mut apps: Vec<(String, String)> = Vec::new();
-            for t in pins.iter().chain(&open) { let s = atalhos::slug(t); if !apps.iter().any(|a| a.0 == s) { apps.push((s, name(t))); } }
+            for t in known.iter().chain(&open) { let s = atalhos::slug(t); if !apps.iter().any(|a| a.0 == s) { apps.push((s, name(t))); } }
             for s in self.fresh.apps.links.keys() { if !apps.iter().any(|a| a.0 == *s) { apps.push((s.clone(), s.clone())); } }
             self.own_links(ui, &apps);
         }

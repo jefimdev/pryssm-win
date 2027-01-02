@@ -8,10 +8,20 @@ use serde::{Deserialize, Serialize};
 
 /// O desenho de cada novidade.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Pic { Card, Drag, Wave, Spot, Week, Save }
+enum Pic { Card, Drag, Wave, Spot, Week, Quick, Voice, Group, Focus, Copies, Save }
 struct Item { version: &'static str, pic: Pic, glyph: &'static str, tint: (u32, u32), name: &'static str, about: &'static str, steps: &'static [&'static str], /** a pagina do ajuste, e a aba da barra */ page: Page, tab: u8 }
 /// As mais novas primeiro.
 const ITEMS: &[Item] = &[
+    Item { version: "0.18.5", pic: Pic::Quick, glyph: "ajuste", tint: (0x5CB4FF, 0x2670EA), name: "Ajustes rápidos", about: "Tema, fundo vivo, widgets, foco, lugar e tamanho da barra, sem abrir o painel.", page: Page::NewBar, tab: 0,
+        steps: &["Clique com o botão direito em uma parte vazia da barra.", "Troque o tema ou ligue o que quiser. Vale na hora.", "Escolha os botões e a ordem deles em Barra nova, Itens."] },
+    Item { version: "0.18.5", pic: Pic::Voice, glyph: "volume", tint: (0xFF86D2, 0xB046E6), name: "Som de cada app", about: "Abaixe só a música, ou só o jogo, direto na barra.", page: Page::NewBar, tab: 5,
+        steps: &["Passe o mouse no ícone de um app que esteja tocando.", "Gire a roda: só o som dele muda.", "No resto da barra, a roda muda o volume do PC."] },
+    Item { version: "0.18.5", pic: Pic::Group, glyph: "central", tint: (0x9A86FF, 0x6A49E8), name: "Grupos de apps", about: "Vários apps em um ícone só, com o nome que você der.", page: Page::NewBar, tab: 5,
+        steps: &["Segure um app em cima de outro até aparecer Juntar, e solte.", "Clique no grupo para ver os apps ou abrir todos.", "Para tirar um app, puxe ele para fora do cartão. O botão direito muda o nome ou desfaz."] },
+    Item { version: "0.18.5", pic: Pic::Focus, glyph: "relogio", tint: (0x55DFA4, 0x169C6E), name: "Foco na barra", about: "O tempo que falta aparece na barra, e os avisos esperam você terminar.", page: Page::Hub, tab: 0,
+        steps: &["Comece pelo Modo foco, na central ou nos ajustes rápidos.", "Com a barra recolhida, passe o mouse para pausar, somar 5 minutos ou parar.", "Para ter pausas sozinhas, ligue Alternar foco e pausa sozinho."] },
+    Item { version: "0.18.5", pic: Pic::Copies, glyph: "linha", tint: (0xFFBE62, 0xF07E2A), name: "Cópias mais organizadas", about: "Filtros por tipo, cópias que ficam ao reiniciar e um botão para desfazer.", page: Page::Hub, tab: 0,
+        steps: &["Ligue o histórico em Central de widgets, Área de transferência.", "Abra com Windows + Alt + V e escolha Textos, Links ou Imagens.", "Apagou sem querer? Clique em Desfazer, na barra, em até 5 segundos."] },
     Item { version: "0.18.5", pic: Pic::Card, glyph: "app", tint: (0x5CB4FF, 0x2670EA), name: "Botão direito nos apps", about: "As janelas abertas e os atalhos de cada app, em um cartão de vidro.", page: Page::NewBar, tab: 5,
         steps: &["Clique com o botão direito em um app da barra.", "Escolha uma janela, ou feche no X.", "WhatsApp, Discord, Spotify e outros mostram também as funções deles."] },
     Item { version: "0.18.5", pic: Pic::Drag, glyph: "pega", tint: (0x55DFA4, 0x169C6E), name: "Arrastar os apps da barra", about: "Coloque os apps na ordem que quiser, direto na barra.", page: Page::NewBar, tab: 5,
@@ -81,9 +91,9 @@ impl App {
         let many = l.items.iter().any(|i| i.version != l.items[0].version);
         let mut list = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(side.min + egui::vec2(14.0, 88.0), side.max - egui::vec2(14.0, 14.0))));
         egui::ScrollArea::vertical().id_salt("novidades").show(&mut list, |ui| {
-            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.spacing_mut().item_spacing.y = 3.0;
             let row = |ui: &mut Ui, i: usize, on: bool, glyph: &str, tint: (u32, u32), name: &str| {
-                let (r, _) = ui.allocate_exact_size(egui::vec2(248.0, 48.0), Sense::hover());
+                let (r, _) = ui.allocate_exact_size(egui::vec2(248.0, 40.0), Sense::hover());
                 let resp = ui.interact(r, Id::new(("novidade", i)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
                 let p = ui.painter();
                 if on { p.rect_filled(r, 13.0, px::mix(px::CARD, px::OWN, 0.34)); p.rect_stroke(r, 13.0, Stroke::new(1.0_f32, px::OWN), StrokeKind::Inside); }
@@ -202,6 +212,79 @@ fn picture(ui: &Ui, r: Rect, pic: Pic, q: &tema::Paint, t: f32) {
             let g = t * 0.7;
             p.circle_filled(c + egui::vec2(g.cos() * r.width() * 0.43, g.sin() * 52.0 * k + g.cos() * 16.0), 5.0, Color32::WHITE);
         }
+        Pic::Quick => {
+            glass(p, low, 17.0, q, t);
+            let b = Rect::from_center_size(egui::pos2(c.x, (r.top() + low.top()) / 2.0), egui::vec2(230.0, low.top() - r.top() - 24.0));
+            glass(p, b, 15.0, q, t);
+            let h = (b.height() - 12.0) / 4.0;
+            let y = |i: usize| b.top() + 6.0 + h * (i as f32 + 0.5);
+            for (i, x) in [[0x9A, 0x86, 0xFF], [0x5C, 0xB4, 0xFF], [0x55, 0xDF, 0xA4], [0xFF, 0xBE, 0x62], [0xFF, 0x86, 0xD2]].into_iter().enumerate() { let o = egui::pos2(b.left() + 27.0 + i as f32 * 44.0, y(0)); p.circle_filled(o, (h * 0.34).min(12.0), px::k(x)); if i == 0 { p.circle_stroke(o, (h * 0.34).min(12.0) + 3.0, Stroke::new(1.5_f32, ink)); } }
+            for (i, s) in ["Fundo vivo", "Widgets", "Modo foco"].into_iter().enumerate() {
+                px::cut(p, egui::pos2(b.left() + 16.0, y(i + 1)), tr(s), px::font(12.5), ink, 150.0);
+                let (on, s) = (i < 2, Rect::from_center_size(egui::pos2(b.right() - 32.0, y(i + 1)), egui::vec2(30.0, 16.0)));
+                p.rect_filled(s, 8.0, if on { px::k(q.accent) } else { px::a(ink, 0.2) });
+                p.circle_filled(egui::pos2(if on { s.right() - 8.0 } else { s.left() + 8.0 }, s.center().y), 6.0, Color32::WHITE);
+            }
+            mouse(p, egui::pos2(c.x + 40.0, low.center().y));
+        }
+        Pic::Voice => {
+            let at = bar(p, low, q, t, None);
+            let v = 0.55 + 0.35 * (t * 1.2).sin();
+            let b = Rect::from_center_size(egui::pos2(at[3].x, low.top() - 42.0), egui::vec2(210.0, 48.0));
+            glass(p, b, 15.0, q, t);
+            px::tile(p, APPS[3].0, APPS[3].1, Rect::from_center_size(egui::pos2(b.left() + 26.0, b.center().y), egui::vec2(26.0, 26.0)));
+            let l = Rect::from_min_size(egui::pos2(b.left() + 50.0, b.center().y - 3.0), egui::vec2(106.0, 6.0));
+            p.rect_filled(l, 3.0, px::a(ink, 0.2));
+            p.rect_filled(l.with_max_x(l.left() + l.width() * v), 3.0, px::k(q.accent));
+            p.text(egui::pos2(b.right() - 14.0, b.center().y), Align2::RIGHT_CENTER, format!("{:.0}%", v * 100.0), px::bold(13.0), ink);
+            mouse(p, at[3] + egui::vec2(4.0, 4.0));
+        }
+        Pic::Group => {
+            glass(p, low, 17.0, q, t);
+            let mini = |o: Pos2, s: f32| {
+                p.rect_filled(Rect::from_center_size(o, egui::vec2(s, s)), s * 0.27, px::a(Color32::WHITE, 0.22));
+                for (i, (g, x)) in APPS.iter().enumerate() { px::tile(p, g, *x, Rect::from_center_size(o + egui::vec2((i % 2) as f32 - 0.5, (i / 2) as f32 - 0.5) * s * 0.46, egui::vec2(s, s) * 0.38)); }
+            };
+            mini(low.center(), 42.0);
+            let b = Rect::from_center_size(egui::pos2(c.x, (r.top() + low.top()) / 2.0), egui::vec2(250.0, low.top() - r.top() - 24.0));
+            glass(p, b, 15.0, q, t);
+            px::cut(p, egui::pos2(b.left() + 18.0, b.top() + 22.0), tr("Grupo"), px::bold(14.0), ink, 120.0);
+            p.text(egui::pos2(b.right() - 18.0, b.top() + 22.0), Align2::RIGHT_CENTER, with("{} apps", "4"), px::font(12.0), soft);
+            for (i, (g, x)) in APPS.iter().enumerate() { px::tile(p, g, *x, Rect::from_center_size(egui::pos2(c.x + (i as f32 - 1.5) * 54.0, b.center().y + 14.0), egui::vec2(38.0, 38.0))); }
+            mouse(p, low.center() + egui::vec2(6.0, 6.0));
+        }
+        Pic::Focus => {
+            let left = 1.0 - (t * 0.06).fract();
+            let b = Rect::from_center_size(egui::pos2(c.x, r.bottom() - 52.0), egui::vec2(240.0, 50.0));
+            glass(p, b, 25.0, q, t);
+            px::glyph(p, "relogio", Rect::from_center_size(egui::pos2(b.left() + 30.0, b.center().y - 2.0), egui::vec2(18.0, 18.0)), ink);
+            let s = (left * 1500.0) as u32;
+            p.text(b.center() - egui::vec2(0.0, 3.0), Align2::CENTER_CENTER, format!("{:02}:{:02}", s / 60, s % 60), px::bold(19.0), ink);
+            p.rect_filled(Rect::from_min_size(egui::pos2(b.left() + 30.0, b.bottom() - 9.0), egui::vec2(180.0 * left, 3.0)), 1.5, px::k(q.accent));
+            let o = egui::pos2(c.x, (r.top() + b.top()) / 2.0);
+            let big = (b.top() - r.top()) * 0.36;
+            p.circle_stroke(o, big, Stroke::new(7.0_f32, px::a(ink, 0.16)));
+            let ring: Vec<Pos2> = (0..=80).map(|i| { let g = i as f32 / 80.0 * left * std::f32::consts::TAU; o + egui::vec2(g.sin(), -g.cos()) * big }).collect();
+            p.add(Shape::line(ring, Stroke::new(7.0_f32, px::k(q.accent))));
+            p.text(o, Align2::CENTER_CENTER, tr("Modo foco"), px::bold(15.0), ink);
+        }
+        Pic::Copies => {
+            let b = Rect::from_center_size(c, egui::vec2(300.0, r.height() - 28.0));
+            glass(p, b, 16.0, q, t);
+            let now = (t * 0.6) as usize % 4;
+            for (i, s) in ["Tudo", "Textos", "Links", "Imagens"].into_iter().enumerate() {
+                let f = Rect::from_min_size(egui::pos2(b.left() + 12.0 + i as f32 * 70.0, b.top() + 12.0), egui::vec2(66.0, 24.0));
+                p.rect_filled(f, 12.0, if i == now { px::k(q.accent) } else { px::a(ink, 0.12) });
+                p.text(f.center(), Align2::CENTER_CENTER, tr(s), px::font(12.0), if i == now { Color32::WHITE } else { ink });
+            }
+            let h = (b.height() - 52.0) / 3.0;
+            for i in 0..3 {
+                let l = Rect::from_min_size(egui::pos2(b.left() + 12.0, b.top() + 44.0 + i as f32 * h), egui::vec2(276.0, h - 6.0));
+                p.rect_filled(l, 10.0, px::a(ink, 0.08));
+                px::glyph(p, ["linha", "globo", "fundo"][i], Rect::from_center_size(egui::pos2(l.left() + 22.0, l.center().y), egui::vec2(16.0, 16.0)), soft);
+                p.rect_filled(Rect::from_min_size(egui::pos2(l.left() + 44.0, l.center().y - 3.0), egui::vec2([170.0, 130.0, 95.0][i], 6.0)), 3.0, px::a(ink, 0.5));
+            }
+        }
         Pic::Save => {
             // Dois monitores: o jogo em um; no outro, tudo parado. Por isso nada aqui anda com o tempo, so o jogo.
             let (w, h) = (((r.width() - 90.0) / 2.0).min(300.0), (r.height() - 104.0).min(190.0));
@@ -312,6 +395,8 @@ fn notice_ui(ui: &mut Ui, n: usize) -> Option<bool> {
     let not = px::button(ui, px::boxed(r.left() + 198.0, y, 120.0, 38.0), tr("Agora não"), false).clicked();
     if see { Some(true) } else if not { Some(false) } else { None }
 }
+/// A janelinha do aviso: a barra nunca a mostra, nem antes de `quiet`.
+pub fn is_notice(h: windows::Win32::Foundation::HWND) -> bool { crate::mesa::title_of(h) == tr(TITLE) }
 /// Fora do Alt + Tab e da barra, e sem tirar a vez da janela em uso.
 fn quiet() {
     use windows::{core::HSTRING, Win32::UI::WindowsAndMessaging::*};

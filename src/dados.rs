@@ -11,6 +11,9 @@ pub struct Music { pub title: String, pub artist: String, pub album: String, pub
 impl Music { /** o segundo em que a musica esta agora */ pub fn now(&self) -> f32 { let s = self.pos + if self.playing { self.at.map_or(0.0, |t| t.elapsed().as_secs_f32()) } else { 0.0 }; if self.len > 0.0 { s.min(self.len) } else { s } } }
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Weather { pub place: String, pub temp: f32, pub code: u32, pub humidity: f32, pub wind: f32, /** codigo, maxima, minima; o primeiro e hoje */ pub days: Vec<(u32, f32, f32)> }
+/// O som de um app da barra, depois da roda: a conta das vezes, o app e como ficou.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Turned { pub n: u64, pub target: String, pub voice: crate::som::Voice }
 #[derive(Clone, Default)]
 pub struct Info {
     /// Muda a cada leitura: diz ao desenho que ha algo novo.
@@ -20,6 +23,7 @@ pub struct Info {
     /** o brilho de cada monitor, o principal primeiro */ pub lights: Vec<crate::brilho::Light>,
     /** vazio: desligada, ou ainda buscando */ pub lyrics: Option<Arc<crate::letra::Lyrics>>, pub lyrics_note: String, /** vazio: desligadas */ pub notices: Option<Arc<Vec<crate::avisos::Notice>>>, pub notices_note: &'static str,
     pub links: crate::conexoes::Links, /** o que foi copiado; vazio: desligado */ pub clips: Option<Arc<Vec<crate::copias::Clip>>>,
+    /** o app em que a roda girou por ultimo */ pub turned: Option<Arc<Turned>>,
     /** so com o cartao de volume aberto */ pub voices: Vec<crate::som::Voice>, pub outs: Vec<crate::som::Out>,
     pub cpu: f32, pub ram: f32, pub ram_gb: (f32, f32), pub gpu: f32, pub down: f64, pub up: f64, pub volume: f32, pub mute: bool, pub battery: Option<(u8, bool)>,
     /// CPU, GPU e memoria nos ultimos 60 s, de 0 a 1.
@@ -29,7 +33,7 @@ pub struct Info {
 }
 impl Info { /** o brilho do monitor `m`, ou o do principal */ pub fn light(&self, m: isize) -> Option<&crate::brilho::Light> { self.lights.iter().find(|l| l.mon == m).or(self.lights.first()) } }
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Order { /** le de novo ja */ Look, /** volume de um programa */ Voice(u64, f32), VoiceMute(u64), /** a saida padrao */ Out(u64), Volume(f32), /** direto neste valor, com som */ Level(f32), Mute, Prev, Play, Next, /** o ponto da musica, de 0 a 1 */ Seek(f32), Shuffle, Repeat, /** o volume do tocador: um passo, ou direto */ Player(f32), PlayerLevel(f32), PlayerMute }
+pub enum Order { /** le de novo ja */ Look, /** os apps em `Source::wheel` */ Apps, /** volume de um programa */ Voice(u64, f32), VoiceMute(u64), /** a saida padrao */ Out(u64), Volume(f32), /** direto neste valor, com som */ Level(f32), Mute, Prev, Play, Next, /** o ponto da musica, de 0 a 1 */ Seek(f32), Shuffle, Repeat, /** o volume do tocador: um passo, ou direto */ Player(f32), PlayerLevel(f32), PlayerMute }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Now { pub year: u32, pub month: u32, pub day: u32, pub week: u32, pub h: u32, pub m: u32, pub s: u32 }
@@ -77,7 +81,7 @@ pub fn until(w: [u32; 5], n: Now) -> i64 { (days(w[0], w[1], w[2]) - days(n.year
 pub fn month_days(y: u32, m: u32) -> u32 { Now { year: y, month: m, day: 1, week: 0, h: 0, m: 0, s: 0 }.grid().1 }
 pub fn speed(b: f64) -> String { if b >= 1e6 { format!("{:.1} MB/s", b / 1e6) } else { format!("{:.0} KB/s", b / 1e3) } }
 
-pub struct Source { pub info: Arc<Mutex<Info>>, city: Arc<Mutex<String>>, orders: Sender<Order>, light: Sender<crate::brilho::Ask>, link: Sender<crate::conexoes::Ask>, /** o cartao de volume esta aberto */ deep: Arc<AtomicBool>, lyrics: Arc<AtomicBool>, notices: Arc<AtomicBool>, files: Arc<AtomicBool>, near: Arc<AtomicBool>, notice: Sender<crate::avisos::Do> }
+pub struct Source { pub info: Arc<Mutex<Info>>, city: Arc<Mutex<String>>, orders: Sender<Order>, /** quanto a roda girou em cada app, ainda sem aplicar */ wheel: Arc<Mutex<Vec<(String, f32)>>>, light: Sender<crate::brilho::Ask>, link: Sender<crate::conexoes::Ask>, /** o cartao de volume esta aberto */ deep: Arc<AtomicBool>, lyrics: Arc<AtomicBool>, notices: Arc<AtomicBool>, files: Arc<AtomicBool>, near: Arc<AtomicBool>, notice: Sender<crate::avisos::Do> }
 impl Source {
     /// As linhas de execucao terminam sozinhas quando a `Source` some.
     pub fn new() -> Source {
@@ -85,16 +89,27 @@ impl Source {
         let (orders, inbox) = channel();
         let deep = Arc::new(AtomicBool::new(false));
         let (i, more) = (info.clone(), deep.clone());
+        let wheel = Arc::new(Mutex::new(Vec::<(String, f32)>::new()));
+        let turns = wheel.clone();
         std::thread::spawn(move || {
             unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
             let mut r = Reader::new();
             let mut quick = 0u8;
+            let act = |o: Order| {
+                if o != Order::Apps { return obey(o); }
+                for (target, by) in std::mem::take(&mut *turns.lock().unwrap()) {
+                    let Some(voice) = crate::som::turn(&target, by) else { continue };
+                    let mut g = i.lock().unwrap();
+                    let n = g.turned.as_ref().map_or(0, |t| t.n) + 1;
+                    (g.turned, g.ver) = (Some(Arc::new(Turned { n, target, voice })), g.ver + 1);
+                }
+            };
             loop {
                 r.read(&i);
                 if more.load(Relaxed) { let (v, o) = (crate::som::voices(), crate::som::outs()); let mut g = i.lock().unwrap(); if (&g.voices, &g.outs) != (&v, &o) { (g.voices, g.outs) = (v, o); g.ver += 1; } }
                 match inbox.recv_timeout(Duration::from_millis(if quick > 0 { 250 } else { 1000 })) {
                     // O tocador leva um tempo para contar que trocou de musica: olha mais vezes logo depois.
-                    Ok(o) => { quick = if matches!(o, Order::Prev | Order::Next | Order::Play | Order::Seek(_)) { 6 } else { 0 }; obey(o); while let Ok(o) = inbox.try_recv() { obey(o); } std::thread::sleep(Duration::from_millis(40)); }
+                    Ok(o) => { quick = if matches!(o, Order::Prev | Order::Next | Order::Play | Order::Seek(_)) { 6 } else { 0 }; act(o); while let Ok(o) = inbox.try_recv() { act(o); } std::thread::sleep(Duration::from_millis(40)); }
                     Err(RecvTimeoutError::Timeout) => quick = quick.saturating_sub(1),
                     Err(_) => return,
                 }
@@ -142,13 +157,13 @@ impl Source {
         let files = Arc::new(AtomicBool::new(false));
         crate::baixados::start(Arc::downgrade(&info), files.clone());
         crate::letra::start(Arc::downgrade(&info), lyrics.clone());
-        Source { notice: crate::avisos::start(Arc::downgrade(&info), notices.clone()), lyrics, notices, files, near, deep, link: crate::conexoes::start(Arc::downgrade(&info)), light: crate::brilho::start(Arc::downgrade(&info)), info, city, orders }
+        Source { notice: crate::avisos::start(Arc::downgrade(&info), notices.clone()), lyrics, notices, files, near, deep, link: crate::conexoes::start(Arc::downgrade(&info)), wheel, light: crate::brilho::start(Arc::downgrade(&info)), info, city, orders }
     }
     pub fn city(&self, c: &str) { let mut g = self.city.lock().unwrap(); if *g != c.trim() { *g = c.trim().into(); } }
     /// Leva uma regua ate `v`.
     pub fn turn(&self, k: crate::desenho::Knob, v: f32) {
         use crate::desenho::Knob;
-        match k { Knob::Volume => self.order(Order::Level(v)), Knob::Light(m) => self.light(crate::brilho::Ask::Level(m, v)), Knob::Voice(id) => self.order(Order::Voice(id, v)), Knob::Seek => self.order(Order::Seek(v)), Knob::Player => self.order(Order::PlayerLevel(v)) }
+        match k { Knob::Volume => self.order(Order::Level(v)), Knob::Light(m) => self.light(crate::brilho::Ask::Level(m, v)), Knob::Voice(id) => self.order(Order::Voice(id, v)), Knob::Seek => self.order(Order::Seek(v)), Knob::Player => self.order(Order::PlayerLevel(v)), Knob::Size => {} }
     }
     pub fn deep(&self, on: bool) { if self.deep.swap(on, Relaxed) != on && on { self.order(Order::Look); } }
     /// O volume e olhado de perto, para o aviso na tela.
@@ -164,6 +179,13 @@ impl Source {
     pub fn notice(&self, a: crate::avisos::Do) { let _ = self.notice.send(a); }
     pub fn link(&self, a: crate::conexoes::Ask) { let _ = self.link.send(a); }
     pub fn light(&self, a: crate::brilho::Ask) { let _ = self.light.send(a); }
+    /// A roda do mouse em um app: as voltas que chegam juntas viram uma so.
+    pub fn turn_app(&self, target: &str, by: f32) {
+        let mut w = self.wheel.lock().unwrap();
+        match w.iter_mut().find(|x| x.0 == target) { Some(x) => x.1 += by, None => w.push((target.into(), by)) }
+        drop(w);
+        self.order(Order::Apps);
+    }
     pub fn order(&self, o: Order) { let _ = self.orders.send(o); }
 }
 
@@ -225,7 +247,7 @@ fn obey(o: Order) {
             match o {
                 Order::Volume(d) => { let e = endpoint()?; e.SetMasterVolumeLevelScalar((e.GetMasterVolumeLevelScalar()? + d).clamp(0.0, 1.0), std::ptr::null())?; }
                 Order::Level(v) => { let e = endpoint()?; e.SetMasterVolumeLevelScalar(v.clamp(0.0, 1.0), std::ptr::null())?; e.SetMute(false, std::ptr::null())?; }
-                Order::Look => {}
+                Order::Look | Order::Apps => {}
                 Order::Voice(id, v) => crate::som::level(id, v)?,
                 Order::VoiceMute(id) => crate::som::mute(id)?,
                 Order::Out(id) => crate::som::pick(id)?,
